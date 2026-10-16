@@ -297,10 +297,30 @@ class PerformanceSeries {
   /// Most recent day's simple return.
   double get delta => points.isEmpty ? 0 : points.last.delta;
 
+  /// Invested capital at the last point.
+  ///
+  /// It starts as the opening valuation. Each later day adds deposits and
+  /// inbound deliveries and subtracts withdrawals and outbound deliveries.
+  int get investedCapital {
+    if (points.isEmpty) return 0;
+    var invested = points.first.value;
+    for (final point in points.skip(1)) {
+      invested += point.inbound - point.outbound;
+    }
+    return invested;
+  }
+
+  /// Last total minus [investedCapital]. This is the DELTA widget.
+  int get capitalDelta {
+    if (points.isEmpty) return 0;
+    return points.last.value - investedCapital;
+  }
+
   /// Ending value minus opening value, after putting external flows back.
   ///
   /// Deposits and inbound deliveries are subtracted and withdrawals are added,
-  /// so the result is the profit earned inside the portfolio.
+  /// so the result is the profit earned inside the portfolio. For a series
+  /// that starts at the interval's opening valuation, this equals [capitalDelta].
   int get absoluteChange {
     if (points.isEmpty) return 0;
     var flows = 0;
@@ -366,8 +386,10 @@ bool isExchangeHoliday(DateTime day) {
 /// A Portfolio Performance reporting-period code, measured back from [relative].
 ///
 /// `L1Y0` is the last year. `T1` is the last trading day on the default
-/// exchange calendar. `D5` is the last five calendar days. Unknown codes
-/// return null and the caller keeps the full history.
+/// exchange calendar. `D5` is the last five calendar days. `Z` is the previous
+/// calendar year. `X` is year to date. `F2014-01-31_2014-07-31` is an explicit
+/// from-to interval. Unknown codes return null and the caller keeps the full
+/// history.
 ({DateTime start, DateTime end})? reportingWindow(
   String? code,
   DateTime relative,
@@ -399,6 +421,28 @@ bool isExchangeHoliday(DateTime day) {
       if (!isExchangeHoliday(start)) left--;
     }
     return (start: start, end: end);
+  }
+  // Previous calendar year. 25 May 2023 covers 31 Dec 2021 through 31 Dec 2022.
+  if (kind == 'Z' && rest.isEmpty) {
+    final year = end.year - 1;
+    return (
+      start: DateTime.utc(year - 1, 12, 31),
+      end: DateTime.utc(year, 12, 31),
+    );
+  }
+  // Year to date, measured from the reporting date rather than the wall clock,
+  // so a 2023 file is not compared with the current year.
+  if (kind == 'X' && rest.isEmpty) {
+    return (start: DateTime.utc(end.year - 1, 12, 31), end: end);
+  }
+  // From-to: F2014-01-31_2014-07-31. The dates are the interval bounds.
+  if (kind == 'F') {
+    final parts = rest.split('_');
+    if (parts.length != 2) return null;
+    final start = DateTime.tryParse(parts[0]);
+    final finish = DateTime.tryParse(parts[1]);
+    if (start == null || finish == null) return null;
+    return (start: dateOnly(start), end: dateOnly(finish));
   }
   return null;
 }

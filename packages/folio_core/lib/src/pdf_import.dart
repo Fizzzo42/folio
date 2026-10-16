@@ -14,24 +14,23 @@ class StatementImportException implements Exception {
   String toString() => message;
 }
 
-/// Reads a comdirect purchase, sale, or dividend from statement text.
+/// Reads a broker purchase, sale, or dividend from statement text.
 ///
 /// The text is the kind PDFBox writes out: one line per visual row. A PDF
 /// is accepted by [importBrokerPdf], which pulls those strings out of the
-/// page content first. Other brokers, and scanned pages with no text, are
-/// left unread.
+/// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
+/// DKB, Consorsbank, and flatex each have a reader. Scanned pages with no
+/// text are left unread.
 void importBrokerStatement(Client client, String text) {
   final body = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  final kind = _kind(body);
-  final isin = _isin(body);
-  final name = _securityName(body, isin);
-  final date = _statementDate(body);
-  final shares = _shares(body);
-  final settlement = _settlement(body, kind);
-  if (settlement.amount <= 0) {
+  _book(client, _parseStatement(body));
+}
+
+void _book(Client client, _Booking booking) {
+  if (booking.amount <= 0) {
     throw StatementImportException('The statement amount is missing.');
   }
-
+  final isin = booking.isin;
   final existing = isin == null
       ? null
       : client.securities.cast<Security?>().firstWhere(
@@ -42,51 +41,339 @@ void importBrokerStatement(Client client, String text) {
       existing ??
       addSecurity(
         client,
-        name: name,
-        currency: settlement.currency,
+        name: booking.name,
+        currency: booking.currency,
         isin: isin,
+        wkn: booking.wkn,
       );
-  final account = _account(client, settlement.currency);
-  final note = 'Imported statement';
-
-  if (kind == _StatementKind.dividend) {
+  final account = _account(client, booking.currency);
+  if (booking.kind == _StatementKind.dividend) {
     addCashTransaction(
       client,
       account: account,
       type: AccountTransactionType.dividends,
-      date: date,
-      amount: settlement.amount,
+      date: booking.date,
+      amount: booking.amount,
       security: security,
-      tax: settlement.tax,
-      note: note,
+      tax: booking.tax,
+      note: 'Imported statement',
     );
     return;
   }
-
   if (security.currency != account.currency) {
     throw StatementImportException(
       '${security.label} is in ${security.currency}, and this statement settles in ${account.currency}.',
     );
   }
-  if (shares <= 0) {
+  if (booking.shares <= 0) {
     throw StatementImportException(
       'The statement does not say how many shares were traded.',
     );
   }
-  final portfolio = _portfolio(client, account);
   addTrade(
     client,
-    portfolio: portfolio,
+    portfolio: _portfolio(client, account),
     account: account,
     security: security,
-    type: kind == _StatementKind.buy
+    type: booking.kind == _StatementKind.buy
         ? PortfolioTransactionType.buy
         : PortfolioTransactionType.sell,
-    date: date,
-    shares: shares,
-    amount: settlement.amount,
-    note: note,
+    date: booking.date,
+    shares: booking.shares,
+    amount: booking.amount,
+    fees: booking.fees,
+    taxes: booking.tax,
+    note: 'Imported statement',
   );
+}
+
+class _Booking {
+  _Booking({
+    required this.kind,
+    required this.date,
+    required this.name,
+    required this.shares,
+    required this.amount,
+    required this.currency,
+    this.isin,
+    this.wkn,
+    this.fees = 0,
+    this.tax = 0,
+  });
+
+  final _StatementKind kind;
+  final DateTime date;
+  final String name;
+  final int shares;
+  final int amount;
+  final String currency;
+  final String? isin;
+  final String? wkn;
+  final int fees;
+  final int tax;
+}
+
+_Booking _parseStatement(String text) {
+  if (text.contains('TRADE REPUBLIC')) return _tradeRepublic(text);
+  if (text.contains('Scalable Capital')) return _scalable(text);
+  if (text.contains('ING-DiBa') || text.contains('ING DiBa')) return _ing(text);
+  if (text.contains('Consorsbank')) return _consors(text);
+  if (text.contains('flatex')) return _flatex(text);
+  if (text.contains('Wertpapier Abrechnung')) return _dkb(text);
+  return _comdirect(text);
+}
+
+_Booking _tradeRepublic(String text) {
+  final trade = RegExp(
+    r'(Kauf|Verkauf) am (\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final position = RegExp(
+    r'^(.+?)\s+(\d+(?:,\d+)?)\s+Stk\.',
+    multiLine: true,
+  ).firstMatch(text);
+  final total = RegExp(
+    r'GESAMT\s+(-?[\d.]+,\d{2})\s+EUR',
+  ).allMatches(text).lastOrNull;
+  if (trade == null || position == null || total == null) {
+    throw StatementImportException(
+      'This Trade Republic statement is missing the trade, the shares, or the total.',
+    );
+  }
+  final isin = _isin(text);
+  final nameLine = position.group(1)!.trim();
+  final after = text
+      .split('\n')
+      .skipWhile((line) => !line.contains('Stk.'))
+      .skip(1);
+  final extra = after.isEmpty ? '' : after.first.trim();
+  final name = extra.isEmpty || _isin(extra) != null
+      ? nameLine
+      : '$nameLine $extra';
+  final fee = RegExp(
+    r'Fremdkostenzuschlag\s+-?([\d.]+,\d{2})\s+EUR',
+  ).firstMatch(text);
+  return _Booking(
+    kind: trade.group(1) == 'Verkauf'
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(trade.group(2)!, trade.group(3)!, trade.group(4)!),
+    name: name,
+    isin: isin,
+    shares: _scaled(position.group(2)!, shareScale),
+    amount: _money(total.group(1)!).abs(),
+    currency: 'EUR',
+    fees: fee == null ? 0 : _money(fee.group(1)!).abs(),
+  );
+}
+
+_Booking _scalable(String text) {
+  final trade = RegExp(
+    r'^(Kauf|Verkauf)\s+(.+?)\s+([\d.]+,\d+)\s+Stk\.',
+    multiLine: true,
+  ).firstMatch(text);
+  final when = RegExp(
+    r'Ausführung\s+(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final total = RegExp(r'Total\s+([\d.]+,\d{2})\s+EUR').firstMatch(text);
+  if (trade == null || when == null || total == null) {
+    throw StatementImportException(
+      'This Scalable Capital statement is missing the trade or the total.',
+    );
+  }
+  final fee = RegExp(
+    r'Ordergebühren\s+\+?([\d.]+,\d{2})\s+EUR',
+  ).firstMatch(text);
+  return _Booking(
+    kind: trade.group(1) == 'Verkauf'
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: trade.group(2)!.trim(),
+    isin: _isin(text),
+    shares: _scaled(trade.group(3)!, shareScale),
+    amount: _money(total.group(1)!).abs(),
+    currency: 'EUR',
+    fees: fee == null ? 0 : _money(fee.group(1)!).abs(),
+  );
+}
+
+_Booking _ing(String text) {
+  final isin = RegExp(
+    r'ISIN \(WKN\)\s+([A-Z]{2}[A-Z0-9]{9}\d)\s+\(([A-Z0-9]+)\)',
+  ).firstMatch(text);
+  final title = RegExp(r'Wertpapierbezeichnung\s+(.+)').firstMatch(text);
+  final shares = RegExp(r'Nominale\s+Stück\s+([\d.]+,\d+)').firstMatch(text);
+  final when = RegExp(
+    r'Ausführungstag[^\n]*?(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final total = RegExp(
+    r'Endbetrag zu Ihren Lasten\s+EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(text);
+  if (isin == null ||
+      title == null ||
+      shares == null ||
+      when == null ||
+      total == null) {
+    throw StatementImportException(
+      'This ING statement is missing the security, the shares, or the amount.',
+    );
+  }
+  final lines = text.split('\n');
+  final index = lines.indexWhere(
+    (line) => line.contains('Wertpapierbezeichnung'),
+  );
+  final next = index >= 0 && index + 1 < lines.length
+      ? lines[index + 1].trim()
+      : '';
+  final name = next.startsWith('Nominale') || next.isEmpty
+      ? title.group(1)!.trim()
+      : '${title.group(1)!.trim()} $next';
+  final sale = text.contains('Wertpapierabrechnung Verkauf');
+  return _Booking(
+    kind: sale ? _StatementKind.sell : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: name,
+    isin: isin.group(1),
+    wkn: isin.group(2),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(total.group(1)!).abs(),
+    currency: 'EUR',
+  );
+}
+
+_Booking _dkb(String text) {
+  final row = RegExp(
+    r'^EUR\s+([\d.]+,\d{2})\s+(.+?)\s+([A-Z]{2}[A-Z0-9]{9}\d)\s+\(([A-Z0-9]+)\)',
+    multiLine: true,
+  ).firstMatch(text);
+  final when = RegExp(
+    r'Schlusstag[^\n]*?(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final total = RegExp(
+    r'Ausmachender Betrag\s+([\d.]+,\d{2})-?\s+EUR',
+  ).firstMatch(text);
+  if (row == null || when == null || total == null) {
+    throw StatementImportException(
+      'This DKB statement is missing the security or the amount.',
+    );
+  }
+  final lines = text.split('\n');
+  final index = lines.indexWhere((line) => line.contains(row.group(3)!));
+  final next = index >= 0 && index + 1 < lines.length
+      ? lines[index + 1].trim()
+      : '';
+  final name = next.startsWith('Börse') || next.isEmpty
+      ? row.group(2)!.trim()
+      : '${row.group(2)!.trim()} $next';
+  final percent = RegExp(r'Ausführungskurs\s+[\d.,]+\s+%').hasMatch(text);
+  final face = _money(row.group(1)!).abs();
+  final shares = percent
+      ? face * (shareFactor ~/ (moneyFactor * 100))
+      : face * (shareFactor ~/ moneyFactor);
+  final fee = RegExp(r'Provision\s+([\d.]+,\d{2})-?').firstMatch(text);
+  final sale = text.contains('Abrechnung Verkauf');
+  return _Booking(
+    kind: sale ? _StatementKind.sell : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: name,
+    isin: row.group(3),
+    wkn: row.group(4),
+    shares: shares,
+    amount: _money(total.group(1)!).abs(),
+    currency: 'EUR',
+    fees: fee == null ? 0 : _money(fee.group(1)!).abs(),
+  );
+}
+
+_Booking _consors(String text) {
+  final when = RegExp(
+    r'(KAUF|VERKAUF) AM (\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final security = RegExp(
+    r'^(.+?)\s+([A-Z0-9]{6})\s+([A-Z]{2}[A-Z0-9]{9}\d)\s*$',
+    multiLine: true,
+  ).firstMatch(text);
+  final shares = RegExp(
+    r'^ST\s+([\d.]+,\d+)',
+    multiLine: true,
+  ).firstMatch(text);
+  final total = RegExp(
+    r'Wert\s+\d{2}\.\d{2}\.\d{4}\s+EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(text);
+  if (when == null || security == null || shares == null || total == null) {
+    throw StatementImportException(
+      'This Consorsbank statement is missing the trade, the shares, or the amount.',
+    );
+  }
+  return _Booking(
+    kind: when.group(1) == 'VERKAUF' ? _StatementKind.sell : _StatementKind.buy,
+    date: _dmy(when.group(2)!, when.group(3)!, when.group(4)!),
+    name: security.group(1)!.trim(),
+    wkn: security.group(2),
+    isin: security.group(3),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(total.group(1)!).abs(),
+    currency: 'EUR',
+  );
+}
+
+_Booking _flatex(String text) {
+  final security = RegExp(
+    r'(Kauf|Verkauf)\s+(.+?)\s+\(([A-Z]{2}[A-Z0-9]{9}\d)/([A-Z0-9]+)\)',
+  ).firstMatch(text);
+  final shares = RegExp(r'(\d+(?:,\d+)?)\s+St\.').firstMatch(text);
+  final when = RegExp(
+    r'Handelstag\s+(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final total = RegExp(
+    r'Endbetrag\s*:\s*(-?[\d.]+,\d{2})\s+EUR',
+  ).firstMatch(text);
+  if (security == null || shares == null || when == null || total == null) {
+    throw StatementImportException(
+      'This flatex statement is missing the trade or the amount.',
+    );
+  }
+  final provision = RegExp(
+    r'Provision\s*:\s*([\d.]+,\d{2})\s+EUR',
+  ).firstMatch(text);
+  final foreign = RegExp(
+    r'Fremde Spesen\s*:\s*([\d.]+,\d{2})\s+EUR',
+  ).firstMatch(text);
+  final fees =
+      (provision == null ? 0 : _money(provision.group(1)!).abs()) +
+      (foreign == null ? 0 : _money(foreign.group(1)!).abs());
+  return _Booking(
+    kind: security.group(1) == 'Verkauf'
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: security.group(2)!.trim(),
+    isin: security.group(3),
+    wkn: security.group(4),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(total.group(1)!).abs(),
+    currency: 'EUR',
+    fees: fees,
+  );
+}
+
+_Booking _comdirect(String text) {
+  final kind = _kind(text);
+  final settlement = _settlement(text, kind);
+  return _Booking(
+    kind: kind,
+    date: _statementDate(text),
+    name: _securityName(text, _isin(text)),
+    isin: _isin(text),
+    shares: _shares(text),
+    amount: settlement.amount,
+    currency: settlement.currency,
+    tax: settlement.tax,
+  );
+}
+
+DateTime _dmy(String day, String month, String year) {
+  return DateTime.utc(int.parse(year), int.parse(month), int.parse(day));
 }
 
 /// Extracts text from a PDF and books the statement into [client].
@@ -174,7 +461,7 @@ _StatementKind _kind(String text) {
     return _StatementKind.dividend;
   }
   throw StatementImportException(
-    'This statement is not a comdirect purchase, sale, or dividend.',
+    'This statement is not a purchase, sale, or dividend Folio can read.',
   );
 }
 
@@ -260,6 +547,18 @@ int _shares(String text) {
     }
   }
   return (amount: amount, currency: currency, tax: tax);
+}
+
+int _money(String raw) {
+  var text = raw.trim();
+  var negative = text.startsWith('-');
+  if (negative) text = text.substring(1);
+  if (text.endsWith('-')) {
+    negative = true;
+    text = text.substring(0, text.length - 1);
+  }
+  final value = _scaled(text, moneyScale);
+  return negative ? -value : value;
 }
 
 int _scaled(String raw, int scale) {

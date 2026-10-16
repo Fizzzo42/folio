@@ -17,18 +17,39 @@ const int quoteFactor = 100000000;
 /// Dart runtime wraps that product. The division therefore goes through
 /// [BigInt].
 int divideHalfUp(int numerator, int denominator) {
-  return divideHalfUpBig(BigInt.from(numerator), BigInt.from(denominator)).toInt();
+  return divideHalfUpBig(
+    BigInt.from(numerator),
+    BigInt.from(denominator),
+  ).toInt();
 }
 
 BigInt divideHalfUpBig(BigInt numerator, BigInt denominator) {
+  return _divideHalf(numerator, denominator, tieAway: true);
+}
+
+/// `round(numerator / denominator)` with half toward zero, matching
+/// `BigDecimal` `HALF_DOWN`.
+BigInt divideHalfDownBig(BigInt numerator, BigInt denominator) {
+  return _divideHalf(numerator, denominator, tieAway: false);
+}
+
+BigInt _divideHalf(
+  BigInt numerator,
+  BigInt denominator, {
+  required bool tieAway,
+}) {
   if (denominator == BigInt.zero) {
     throw ArgumentError('division by zero');
   }
   final negative = numerator.isNegative != denominator.isNegative;
   final n = numerator.abs();
   final d = denominator.abs();
-  final q = (n + (d ~/ BigInt.two)) ~/ d;
-  return negative ? -q : q;
+  final q = n ~/ d;
+  final remainder = n % d;
+  final twice = remainder * BigInt.two;
+  final bump = twice > d || (tieAway && twice == d);
+  final rounded = bump ? q + BigInt.one : q;
+  return negative ? -rounded : rounded;
 }
 
 /// Market value in cents: shares (8 dp) × quote (8 dp).
@@ -38,13 +59,18 @@ BigInt divideHalfUpBig(BigInt numerator, BigInt denominator) {
 /// from money precision.
 int marketValueCents(int shares, int quote) {
   final numerator = BigInt.from(shares) * BigInt.from(quote);
-  final denominator = BigInt.from(shareFactor) * (BigInt.from(quoteFactor) ~/ BigInt.from(moneyFactor));
+  final denominator =
+      BigInt.from(shareFactor) *
+      (BigInt.from(quoteFactor) ~/ BigInt.from(moneyFactor));
   return divideHalfUpBig(numerator, denominator).toInt();
 }
 
 /// `round(a * b / c)` without wrapping the product.
 int multiplyDivideHalfUp(int a, int b, int c) {
-  return divideHalfUpBig(BigInt.from(a) * BigInt.from(b), BigInt.from(c)).toInt();
+  return divideHalfUpBig(
+    BigInt.from(a) * BigInt.from(b),
+    BigInt.from(c),
+  ).toInt();
 }
 
 /// Parse a decimal string into a scaled integer. `1.2` at scale 2 is 120.
@@ -81,7 +107,8 @@ int parseScaled(String raw, int scale) {
     return sign * rounded;
   }
   final digits = frac.padRight(scale, '0');
-  final value = whole * _pow10(scale) + (digits.isEmpty ? 0 : int.parse(digits));
+  final value =
+      whole * _pow10(scale) + (digits.isEmpty ? 0 : int.parse(digits));
   return sign * value;
 }
 

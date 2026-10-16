@@ -19,10 +19,11 @@ class ExchangeObservation {
 /// currencies goes through the euro.
 class ExchangeRates {
   ExchangeRates(Map<String, List<ExchangeObservation>> rates)
-      : ratesByCurrency = {
-          for (final entry in rates.entries)
-            entry.key: (List<ExchangeObservation>.of(entry.value)..sort((a, b) => a.date.compareTo(b.date))),
-        };
+    : ratesByCurrency = {
+        for (final entry in rates.entries)
+          entry.key: (List<ExchangeObservation>.of(entry.value)
+            ..sort((a, b) => a.date.compareTo(b.date))),
+      };
 
   ExchangeRates.empty() : ratesByCurrency = const {};
 
@@ -31,7 +32,10 @@ class ExchangeRates {
   bool get isEmpty => ratesByCurrency.isEmpty;
 
   static ExchangeRates parseCsv(String csv) {
-    final lines = csv.split(RegExp(r'\r?\n')).where((line) => line.trim().isNotEmpty).toList();
+    final lines = csv
+        .split(RegExp(r'\r?\n'))
+        .where((line) => line.trim().isNotEmpty)
+        .toList();
     if (lines.isEmpty) return ExchangeRates.empty();
     final header = lines.first.split(',');
     final columns = <int, String>{};
@@ -50,7 +54,9 @@ class ExchangeRates {
         if (entry.key >= cells.length) continue;
         final raw = cells[entry.key].trim();
         if (raw.isEmpty) continue;
-        built.putIfAbsent(entry.value, () => []).add(ExchangeObservation(day, parseScaled(raw, quoteScale)));
+        built
+            .putIfAbsent(entry.value, () => [])
+            .add(ExchangeObservation(day, parseScaled(raw, quoteScale)));
       }
     }
     return ExchangeRates(built);
@@ -70,7 +76,9 @@ class ExchangeRates {
         final code = child.getAttribute('currency');
         final rate = child.getAttribute('rate');
         if (code == null || rate == null || code.length != 3) continue;
-        built.putIfAbsent(code.toUpperCase(), () => []).add(ExchangeObservation(day, parseScaled(rate, quoteScale)));
+        built
+            .putIfAbsent(code.toUpperCase(), () => [])
+            .add(ExchangeObservation(day, parseScaled(rate, quoteScale)));
       }
     }
     return ExchangeRates(built);
@@ -83,7 +91,9 @@ class ExchangeRates {
     }
     for (final entry in later.ratesByCurrency.entries) {
       final list = combined.putIfAbsent(entry.key, () => []);
-      final byDay = {for (final observation in list) observation.date: observation};
+      final byDay = {
+        for (final observation in list) observation.date: observation,
+      };
       for (final observation in entry.value) {
         byDay[observation.date] = observation;
       }
@@ -118,11 +128,37 @@ class ExchangeRates {
   }
 
   /// Convert [cents] from [from] to [to]. Returns null when a rate is missing.
+  ///
+  /// Portfolio Performance multiplies by the rate and rounds half-down to the
+  /// cent. A rate into the euro is the inverse of the published euro rate,
+  /// taken at 10 decimal places and also rounded half-down. A cross rate
+  /// multiplies that inverse by the destination's euro rate.
   int? convert(int cents, String from, String to, DateTime day) {
-    if (from == to) return cents;
+    if (from == to || cents == 0) return cents;
     final fromRate = perEuro(from, day);
     final toRate = perEuro(to, day);
     if (fromRate == null || toRate == null || fromRate == 0) return null;
-    return divideHalfUpBig(BigInt.from(cents) * BigInt.from(toRate), BigInt.from(fromRate)).toInt();
+    if (from == 'EUR') {
+      return divideHalfDownBig(
+        BigInt.from(cents) * BigInt.from(toRate),
+        BigInt.from(quoteFactor),
+      ).toInt();
+    }
+    final inverse = _inverseTen(fromRate);
+    if (to == 'EUR') {
+      return divideHalfDownBig(
+        inverse * BigInt.from(cents),
+        BigInt.from(10).pow(10),
+      ).toInt();
+    }
+    return divideHalfDownBig(
+      inverse * BigInt.from(toRate) * BigInt.from(cents),
+      BigInt.from(10).pow(10) * BigInt.from(quoteFactor),
+    ).toInt();
+  }
+
+  /// `1 / (perEuro / 1e8)` at 10 decimal places, half-down, scaled by 1e10.
+  BigInt _inverseTen(int perEuro) {
+    return divideHalfDownBig(BigInt.from(10).pow(18), BigInt.from(perEuro));
   }
 }

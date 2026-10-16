@@ -158,11 +158,17 @@ class _Figures {
           change,
         );
       case 'DELTA':
-      case 'ABSOLUTE_DELTA':
         return _Reading(
-          formatAmount(series.absoluteChange, signed: true),
-          'After external flows · $base',
-          series.absoluteChange,
+          formatAmount(series.capitalDelta, signed: true),
+          'Closing value minus invested capital · $base',
+          series.capitalDelta,
+        );
+      case 'ABSOLUTE_DELTA':
+        final sinceStart = _absoluteDelta(series);
+        return _Reading(
+          formatAmount(sinceStart, signed: true),
+          'Closing value minus invested capital since the first flow · $base',
+          sinceStart,
         );
       case 'TOTAL_SUM':
         final total = series.points.isEmpty ? null : series.points.last.value;
@@ -219,6 +225,20 @@ class _Figures {
         end: window?.end,
       );
     });
+  }
+
+  int _absoluteDelta(PerformanceSeries window) {
+    final life = session.combined;
+    if (life == null || life.points.isEmpty || window.points.isEmpty) {
+      return window.capitalDelta;
+    }
+    final end = window.points.last.date;
+    var flows = 0;
+    for (final point in life.points.skip(1)) {
+      if (point.date.isAfter(end)) break;
+      flows += point.inbound - point.outbound;
+    }
+    return window.points.last.value - flows;
   }
 
   PerformanceStatement _statementFor(String code) {

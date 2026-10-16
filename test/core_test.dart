@@ -383,6 +383,14 @@ void main() {
       parseScaled('1.0785', quoteScale),
     );
     expect(rates.convert(10000, 'USD', 'EUR', DateTime.utc(2023, 5, 24)), 9272);
+    final half = ExchangeRates.parseCsv(
+      'date,USD\n2024-01-02,1.28\n2024-01-03,1.5\n',
+    );
+    // 10,000 cents / 1.28 is 7,812.5. The inverse is taken at 10 dp, then
+    // half-down, so the cent is 7,812.
+    expect(half.convert(10000, 'USD', 'EUR', DateTime.utc(2024, 1, 2)), 7812);
+    // 1 cent times 1.5 is 1.5, and half-down keeps 1.
+    expect(half.convert(1, 'EUR', 'USD', DateTime.utc(2024, 1, 3)), 1);
     expect(
       rates.convert(10000, 'EUR', 'EUR', DateTime.utc(2023, 5, 24)),
       10000,
@@ -461,6 +469,8 @@ void main() {
         ],
       );
       expect(series.absoluteChange, -100);
+      expect(series.investedCapital, 10000);
+      expect(series.capitalDelta, -100);
       expect(series.delta, -0.1);
       expect(series.maxDrawdownDuration, 1);
       expect(series.volatility, isNotNull);
@@ -557,6 +567,18 @@ void main() {
       expect(window.end, DateTime.utc(2015, 1, 14));
       final trading = reportingWindow('T1', DateTime.utc(2015, 1, 12));
       expect(trading!.start, DateTime.utc(2015, 1, 9));
+      final previousYear = reportingWindow('Z', DateTime.utc(2023, 5, 25));
+      expect(previousYear!.start, DateTime.utc(2021, 12, 31));
+      expect(previousYear.end, DateTime.utc(2022, 12, 31));
+      final yearToDate = reportingWindow('X', DateTime.utc(2023, 5, 25));
+      expect(yearToDate!.start, DateTime.utc(2022, 12, 31));
+      expect(yearToDate.end, DateTime.utc(2023, 5, 25));
+      final fromTo = reportingWindow(
+        'F2014-01-31_2014-07-31',
+        DateTime.utc(2023, 5, 25),
+      );
+      expect(fromTo!.start, DateTime.utc(2014, 1, 31));
+      expect(fromTo.end, DateTime.utc(2014, 7, 31));
     },
   );
 
@@ -780,6 +802,120 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
     expect(
       () => importBrokerStatement(client, 'hello'),
       throwsA(isA<StatementImportException>()),
+    );
+  });
+
+  test('delta subtracts invested capital from the closing value', () {
+    final series = PerformanceSeries(
+      currency: 'EUR',
+      warnings: const [],
+      points: [
+        PerformancePoint(
+          date: DateTime.utc(2024, 1, 1),
+          value: 10000,
+          delta: 0,
+          accumulated: 0,
+          inbound: 0,
+          outbound: 0,
+        ),
+        PerformancePoint(
+          date: DateTime.utc(2024, 1, 2),
+          value: 16000,
+          delta: 0.1,
+          accumulated: 0.1,
+          inbound: 5000,
+          outbound: 0,
+        ),
+      ],
+    );
+    expect(series.investedCapital, 15000);
+    expect(series.capitalDelta, 1000);
+  });
+
+  test('common broker statements match the Portfolio Performance fixtures', () {
+    void expectBuy(
+      String file, {
+      required String isin,
+      required String name,
+      required int shares,
+      required int amount,
+      required DateTime date,
+      int fees = 0,
+      String? wkn,
+    }) {
+      final client = Client(baseCurrency: 'EUR');
+      importBrokerStatement(
+        client,
+        File('assets/samples/statements/$file').readAsStringSync(),
+      );
+      final security = client.securities.single;
+      final trade = client.portfolios.single.transactions.single;
+      expect(security.isin, isin);
+      expect(security.name, name);
+      expect(security.wkn, wkn);
+      expect(trade.shares, shares);
+      expect(trade.amount, amount);
+      expect(trade.date, date);
+      expect(trade.type, PortfolioTransactionType.buy);
+      expect(trade.unitSum(UnitType.fee), fees);
+      expect(accountBalance(client.accounts.single), -amount);
+    }
+
+    expectBuy(
+      'traderepublic_kauf01.txt',
+      isin: 'IE00BKM4GZ66',
+      name: 'iShs Core MSCI EM IMI U.ETF Registered Shares o.N.',
+      shares: shareFactor,
+      amount: 2505,
+      fees: 100,
+      date: DateTime.utc(2019, 5, 13),
+    );
+    expectBuy(
+      'scalable_kauf01.txt',
+      isin: 'IE0008T6IUX0',
+      name: 'Vngrd Fds-ESG Dv.As-Pc Al ETF',
+      shares: 3 * shareFactor,
+      amount: 1949,
+      fees: 99,
+      date: DateTime.utc(2024, 12, 12),
+    );
+    expectBuy(
+      'ing_kauf01.txt',
+      isin: 'DE0002635307',
+      wkn: '263530',
+      name: 'iSh.STOXX Europe 600 U.ETF DE Inhaber-Anteile',
+      shares: 14 * shareFactor,
+      amount: 53339,
+      date: DateTime.utc(2015, 11, 17),
+    );
+    expectBuy(
+      'dkb_kauf01.txt',
+      isin: 'DE000A1HLTD2',
+      wkn: 'A1HLTD',
+      name: '8,75 % METALCORP GROUP B.V. EO-ANLEIHE 2013(18)',
+      shares: 20 * shareFactor,
+      amount: 203066,
+      fees: 750,
+      date: DateTime.utc(2015, 11, 25),
+    );
+    expectBuy(
+      'consorsbank_kauf01.txt',
+      isin: 'LU0392494562',
+      wkn: 'ETF110',
+      name: 'COMS.-MSCI WORL.T.U.ETF I',
+      shares: parseScaled('132.80212', shareScale),
+      amount: 500000,
+      date: DateTime.utc(2015, 1, 15),
+    );
+    expectBuy(
+      'flatex_kauf01.txt',
+      isin: 'IE00BKM4GZ66',
+      wkn: 'A111X9',
+      name: 'IS C.MSCI EMIMI U.ETF DLA',
+      shares: 29 * shareFactor,
+      amount: 76009,
+      fees: 841,
+      date: DateTime.utc(2019, 4, 10),
     );
   });
 
