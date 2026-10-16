@@ -1,0 +1,235 @@
+import 'dart:math';
+
+import 'calculations.dart';
+import 'model.dart';
+
+class LedgerException implements Exception {
+  LedgerException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
+String newId() {
+  final random = Random.secure();
+  final bytes = List<int>.generate(16, (_) => random.nextInt(256));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  final hex = bytes.map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+  return '${hex.substring(0, 8)}-${hex.substring(8, 12)}-${hex.substring(12, 16)}-${hex.substring(16, 20)}-${hex.substring(20)}';
+}
+
+Account addAccount(Client client, {required String name, required String currency, String? note}) {
+  final trimmed = name.trim();
+  if (trimmed.isEmpty) throw LedgerException('Account name is required.');
+  final code = currency.trim().toUpperCase();
+  if (!RegExp(r'^[A-Z]{3}$').hasMatch(code)) {
+    throw LedgerException('Currency must be a 3-letter code.');
+  }
+  final account = Account(uuid: newId(), name: trimmed, currency: code, note: _blank(note));
+  client.accounts.add(account);
+  return account;
+}
+
+Portfolio addPortfolio(Client client, {required String name, String? referenceAccountId, String? note}) {
+  final trimmed = name.trim();
+  if (trimmed.isEmpty) throw LedgerException('Portfolio name is required.');
+  if (referenceAccountId != null && client.account(referenceAccountId) == null) {
+    throw LedgerException('Reference account was not found.');
+  }
+  final portfolio = Portfolio(
+    uuid: newId(),
+    name: trimmed,
+    note: _blank(note),
+    referenceAccountId: referenceAccountId,
+  );
+  client.portfolios.add(portfolio);
+  return portfolio;
+}
+
+Security addSecurity(
+  Client client, {
+  required String name,
+  required String currency,
+  String? isin,
+  String? tickerSymbol,
+  String? wkn,
+  String? note,
+  DateTime? quoteDate,
+  int? quote,
+}) {
+  final trimmed = name.trim();
+  if (trimmed.isEmpty) throw LedgerException('Security name is required.');
+  final code = currency.trim().toUpperCase();
+  if (!RegExp(r'^[A-Z]{3}$').hasMatch(code)) {
+    throw LedgerException('Currency must be a 3-letter code.');
+  }
+  final security = Security(
+    uuid: newId(),
+    name: trimmed,
+    currency: code,
+    isin: _blank(isin),
+    tickerSymbol: _blank(tickerSymbol),
+    wkn: _blank(wkn),
+    note: _blank(note),
+    feed: quote == null ? null : 'MANUAL',
+  );
+  if (quote != null) {
+    final price = Price(date: dateOnly(quoteDate ?? DateTime.now()), value: quote);
+    security.prices.add(price);
+    security.latest = price;
+  }
+  client.securities.add(security);
+  return security;
+}
+
+Price setQuote(Client client, Security security, {required DateTime date, required int quote}) {
+  if (quote < 0) throw LedgerException('Quote cannot be negative.');
+  final day = dateOnly(date);
+  final price = Price(date: day, value: quote);
+  final index = security.prices.indexWhere((p) => dateOnly(p.date) == day);
+  if (index >= 0) {
+    security.prices[index] = price;
+  } else {
+    security.prices.add(price);
+    security.prices.sort((a, b) => a.date.compareTo(b.date));
+  }
+  final latest = security.latest;
+  if (latest == null || !dateOnly(latest.date).isAfter(day)) {
+    security.latest = price;
+  }
+  security.feed ??= 'MANUAL';
+  return price;
+}
+
+AccountTransaction addCashTransaction(
+  Client client, {
+  required Account account,
+  required AccountTransactionType type,
+  required DateTime date,
+  required int amount,
+  String? note,
+  Security? security,
+  int tax = 0,
+  int fee = 0,
+}) {
+  if (amount <= 0) throw LedgerException('Amount must be greater than zero.');
+  if (tax < 0 || fee < 0) throw LedgerException('Taxes and fees cannot be negative.');
+  switch (type) {
+    case AccountTransactionType.deposit:
+    case AccountTransactionType.removal:
+    case AccountTransactionType.interest:
+    case AccountTransactionType.interestCharge:
+    case AccountTransactionType.fees:
+    case AccountTransactionType.feesRefund:
+    case AccountTransactionType.taxes:
+    case AccountTransactionType.taxRefund:
+    case AccountTransactionType.dividends:
+      break;
+    default:
+      throw LedgerException('Use the buy or sell action for trades.');
+  }
+  if (type == AccountTransactionType.dividends && security == null) {
+    throw LedgerException('A dividend needs a security.');
+  }
+  final units = <TransactionUnit>[];
+  if (tax > 0) {
+    units.add(TransactionUnit(type: UnitType.tax, currency: account.currency, amount: tax));
+  }
+  if (fee > 0) {
+    units.add(TransactionUnit(type: UnitType.fee, currency: account.currency, amount: fee));
+  }
+  final tx = AccountTransaction(
+    uuid: newId(),
+    date: date,
+    currency: account.currency,
+    amount: amount,
+    type: type,
+    securityId: security?.uuid,
+    note: _blank(note),
+    units: units,
+  );
+  account.transactions.add(tx);
+  account.transactions.sort((a, b) => a.date.compareTo(b.date));
+  return tx;
+}
+
+/// Records a buy or sell on both the securities account and the cash account.
+void addTrade(
+  Client client, {
+  required Portfolio portfolio,
+  required Account account,
+  required Security security,
+  required PortfolioTransactionType type,
+  required DateTime date,
+  required int shares,
+  required int amount,
+  int taxes = 0,
+  int fees = 0,
+  String? note,
+}) {
+  if (type != PortfolioTransactionType.buy && type != PortfolioTransactionType.sell) {
+    throw LedgerException('Only buy and sell can be recorded here.');
+  }
+  if (shares <= 0) throw LedgerException('Shares must be greater than zero.');
+  if (amount < 0) throw LedgerException('Amount cannot be negative.');
+  if (taxes < 0 || fees < 0) throw LedgerException('Taxes and fees cannot be negative.');
+  if (account.currency != security.currency) {
+    throw LedgerException('Folio records a trade only when the account and security use ${security.currency}.');
+  }
+  if (taxes + fees > amount && type == PortfolioTransactionType.buy && amount > 0) {
+    throw LedgerException('Taxes and fees cannot exceed the cash amount of a buy.');
+  }
+  if (type == PortfolioTransactionType.sell) {
+    final held = _sharesIn(client, security, portfolio);
+    if (shares > held) {
+      throw LedgerException('That sale is larger than the shares held in ${portfolio.name}.');
+    }
+  }
+  final units = <TransactionUnit>[];
+  if (taxes > 0) {
+    units.add(TransactionUnit(type: UnitType.tax, currency: account.currency, amount: taxes));
+  }
+  if (fees > 0) {
+    units.add(TransactionUnit(type: UnitType.fee, currency: account.currency, amount: fees));
+  }
+  final noteText = _blank(note);
+  portfolio.transactions.add(PortfolioTransaction(
+    uuid: newId(),
+    date: date,
+    currency: account.currency,
+    amount: amount,
+    shares: shares,
+    type: type,
+    securityId: security.uuid,
+    note: noteText,
+    units: units,
+  ));
+  portfolio.transactions.sort((a, b) => a.date.compareTo(b.date));
+  final cashType = type == PortfolioTransactionType.buy ? AccountTransactionType.buy : AccountTransactionType.sell;
+  account.transactions.add(AccountTransaction(
+    uuid: newId(),
+    date: date,
+    currency: account.currency,
+    amount: amount,
+    type: cashType,
+    securityId: security.uuid,
+    note: noteText,
+  ));
+  account.transactions.sort((a, b) => a.date.compareTo(b.date));
+}
+
+int _sharesIn(Client client, Security security, Portfolio portfolio) {
+  var total = 0;
+  for (final tx in portfolio.transactions) {
+    if (tx.securityId == security.uuid) total += signedShares(tx);
+  }
+  return total;
+}
+
+String? _blank(String? value) {
+  final trimmed = value?.trim();
+  if (trimmed == null || trimmed.isEmpty) return null;
+  return trimmed;
+}

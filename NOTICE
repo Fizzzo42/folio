@@ -1,0 +1,17 @@
+Folio is an independent reimplementation, written in Dart, of the personal
+investment ledger described by Portfolio Performance:
+
+  https://github.com/portfolio-performance/portfolio
+
+Portfolio Performance is copyright Andreas Buchen and contributors and is
+licensed under the Eclipse Public License, version 1.0. Folio is not affiliated
+with that project, and the Dart sources in this repository are not derived
+from its Java sources.
+
+The sample files under assets/samples/ and the license text under
+third_party/portfolio-performance/LICENSE are copied unmodified from
+Portfolio Performance so the importer can be checked against known files.
+Those files remain under the Eclipse Public License, version 1.0.
+
+Source Sans 3 (Adobe) and Fraunces (Undercase Type) are bundled under the
+SIL Open Font License 1.1. The license text is third_party/fonts/OFL.txt.

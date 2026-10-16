@@ -1,0 +1,88 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:folio/main.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  Future<void> launch(WidgetTester tester, Size size) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.physicalSize = size;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(const FolioApp());
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('sample portfolio shows cash, holdings, and a security quote', (tester) async {
+    await launch(tester, const Size(1280, 900));
+
+    expect(find.textContaining('performance snapshot'), findsWidgets);
+    expect(find.text('1,012.65'), findsOneWidget);
+
+    await tester.scrollUntilVisible(find.textContaining('BASF'), 400);
+    expect(find.textContaining('BASF'), findsWidgets);
+
+    await tester.tap(find.text('Holdings'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('moving average'), findsOneWidget);
+    expect(find.textContaining('14.00'), findsWidgets);
+    expect(find.textContaining('APPLE'), findsWidgets);
+
+    await tester.tap(find.textContaining('BASF').first);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('prices'), findsOneWidget);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Securities'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'APPLE');
+    await tester.pump();
+    expect(find.textContaining('APPLE'), findsWidgets);
+    expect(find.textContaining('BASF'), findsNothing);
+  });
+
+  testWidgets('a recorded deposit increases the cash balance', (tester) async {
+    await launch(tester, const Size(1280, 900));
+
+    await tester.tap(find.text('Record'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, '100');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('1,112.65'), findsOneWidget);
+  });
+
+  testWidgets('protobuf sample shows the booked dividend', (tester) async {
+    await launch(tester, const Size(1280, 900));
+
+    await tester.tap(find.text('Samples'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Protobuf dividend'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('Commerzbank'), findsWidgets);
+    expect(find.text('10.07'), findsWidgets);
+    await tester.tap(find.text('Accounts'));
+    await tester.pumpAndSettle();
+    expect(find.text('dividendExdate'), findsWidgets);
+  });
+
+  testWidgets('narrow layout opens classifications', (tester) async {
+    await launch(tester, const Size(420, 900));
+
+    await tester.tap(find.text('Samples'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Taxonomy cases'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Structure'));
+    await tester.pumpAndSettle();
+    expect(find.text('Classifications'), findsOneWidget);
+    expect(find.textContaining('case_1'), findsWidgets);
+  });
+}

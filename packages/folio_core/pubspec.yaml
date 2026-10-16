@@ -1,0 +1,13 @@
+name: folio_core
+description: >-
+  Pure Dart domain, calculations, and Portfolio Performance file import
+  for Folio. Independent reimplementation; see the repository NOTICE.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.9.0
+
+dependencies:
+  archive: ^4.0.7
+  xml: ^6.5.0
