@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:folio_core/folio_core.dart';
@@ -143,6 +145,8 @@ class SessionController extends AsyncNotifier<Session> {
       return error.message;
     } on CsvImportException catch (error) {
       return error.message;
+    } on StatementImportException catch (error) {
+      return error.message;
     }
     final next = Session(
       client: current.client,
@@ -179,6 +183,19 @@ class SessionController extends AsyncNotifier<Session> {
 
   Future<String?> importCsvText(String csv) {
     return mutate((client) => importBrokerCsv(client, csv));
+  }
+
+  Future<String?> importStatementBytes(List<int> bytes) {
+    return mutate((client) {
+      final header = bytes.length >= 5
+          ? String.fromCharCodes(bytes.take(5))
+          : '';
+      if (header == '%PDF-') {
+        importBrokerPdf(client, bytes);
+      } else {
+        importBrokerStatement(client, utf8.decode(bytes, allowMalformed: true));
+      }
+    });
   }
 
   Future<String?> importCsvAsset(String asset) async {

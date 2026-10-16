@@ -672,6 +672,117 @@ Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
     expect(series.volatility, closeTo(0.141568791460, 1e-8));
   });
 
+  test('volatility matches the sold, rebought, and benchmark fixtures', () {
+    final client = _import('volatility.xml').client;
+    Security named(String name) =>
+        client.securities.firstWhere((security) => security.name == name);
+    final start = DateTime.utc(2014, 1, 31);
+    final soldEnd = DateTime.utc(2015, 1, 31);
+    final clientSeries = ttwror(
+      client,
+      currency: 'EUR',
+      start: start,
+      end: soldEnd,
+    );
+    expect(clientSeries.volatility, closeTo(0.200599730118, 1e-8));
+
+    final basf = named('Basf SE');
+    final sold = ttwrorForInvestment(client, basf, start: start, end: soldEnd);
+    expect(sold.volatility, closeTo(0.200573810778, 1e-8));
+    expect(sold.points.last.date, soldEnd);
+
+    final rebought = ttwrorForInvestment(
+      client,
+      basf,
+      start: start,
+      end: DateTime.utc(2015, 2, 20),
+    );
+    expect(rebought.volatility, closeTo(0.202942041440, 1e-8));
+    expect(rebought.points.last.date, DateTime.utc(2015, 2, 20));
+
+    DateTime? firstHolding;
+    for (final point in clientSeries.points) {
+      if (point.value != 0) {
+        firstHolding = point.date;
+        break;
+      }
+    }
+    final sap = quoteIndex(
+      named('Sap AG'),
+      start: start,
+      end: soldEnd,
+      firstHolding: firstHolding,
+    );
+    expect(sap.points.last.date, DateTime.utc(2014, 12, 31));
+    expect(sap.volatility, closeTo(0.193062749491, 1e-8));
+  });
+
+  test('a security with a late first quote matches the performance record', () {
+    final client = _import('security_performance_missing_quotes.xml').client;
+    final end = DateTime.utc(2014, 12, 4);
+    final holding = holdingsOf(client, asOf: end).single;
+    expect(holding.shares, 10000000000);
+    expect(holding.marketValue, 728800);
+    expect(holding.quote, 7288000000);
+    expect(holding.costBasis, 774800);
+    expect(holding.unrealizedGain, -46000);
+
+    final series = ttwror(
+      client,
+      currency: 'EUR',
+      start: DateTime.utc(2013, 12, 4),
+      end: end,
+    );
+    expect(series.ttwror, closeTo(-0.05937016004130102, 1e-12));
+    expect(irrOfSeries(series), closeTo(-0.0643, 0.0001));
+    expect(series.maxDrawdown, closeTo(0.010454854039375412, 1e-12));
+    expect(series.maxDrawdownDuration, 336);
+    expect(series.volatility, closeTo(0.010509889956936377, 1e-12));
+    expect(series.semiVolatility, closeTo(0.01048769375484861, 1e-12));
+  });
+
+  test('a comdirect purchase statement books the settled shares', () {
+    final text = File('assets/samples/comdirect_kauf01.txt').readAsStringSync();
+    final client = Client(baseCurrency: 'EUR');
+    importBrokerStatement(client, text);
+    expect(client.securities.single.isin, 'FR0000121014');
+    expect(client.securities.single.name, contains('LVMH'));
+    expect(holdingsOf(client).single.shares, 100 * shareFactor);
+    expect(accountBalance(client.accounts.single), -862790);
+    expect(
+      client.portfolios.single.transactions.single.date,
+      DateTime.utc(2007, 5, 23),
+    );
+
+    final fromPdf = Client(baseCurrency: 'EUR');
+    importBrokerPdf(fromPdf, statementPdf(text));
+    expect(fromPdf.securities.single.isin, 'FR0000121014');
+    expect(accountBalance(fromPdf.accounts.single), -862790);
+  });
+
+  test('a dividend statement keeps the gross tax beside the credit', () {
+    final client = Client(baseCurrency: 'EUR');
+    importBrokerStatement(client, '''
+Dividendengutschrift
+Wertpapier-Bezeichnung                                               WKN/ISIN
+Example AG                                                               123456
+Registered shares                                                  DE000EXAMPLE
+Bruttobetrag:                     EUR               10,00
+Ausmachender Betrag               EUR                7,50
+Verrechnung über Konto            Valuta       Zu Ihren Gunsten
+                                  19.02.2018         EUR               7,50
+''');
+    final credit = client.accounts.single.transactions.single;
+    expect(credit.type, AccountTransactionType.dividends);
+    expect(credit.amount, 750);
+    expect(credit.unitSum(UnitType.tax), 250);
+    expect(credit.date, DateTime.utc(2018, 2, 19));
+    expect(
+      () => importBrokerStatement(client, 'hello'),
+      throwsA(isA<StatementImportException>()),
+    );
+  });
+
   test(
     'performance snapshot categories match Portfolio Performance for 2 to 14 Jan 2015',
     () {

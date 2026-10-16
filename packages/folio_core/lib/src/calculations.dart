@@ -64,7 +64,17 @@ Price? priceOn(Security security, DateTime day) {
       best = security.latest;
     }
   }
-  return best;
+  if (best != null) return best;
+  // A date before the first historic quote uses that quote. A future
+  // "latest" quote is not pulled backwards.
+  Price? earliest;
+  for (final price in security.prices) {
+    if (earliest == null ||
+        dateOnly(price.date).isBefore(dateOnly(earliest.date))) {
+      earliest = price;
+    }
+  }
+  return earliest;
 }
 
 /// Shares held and moving-average cost, in the security's currency.
@@ -234,11 +244,19 @@ class PerformanceSeries {
   }
 
   /// Largest peak-to-trough decline of the growth index `1 + accumulated`.
+  ///
+  /// Leading days with a zero valuation are skipped, matching the drawdown
+  /// that starts on the first day the portfolio actually holds assets.
   double get maxDrawdown {
-    var peak = 1.0;
+    var startAt = 0;
+    while (startAt < points.length && points[startAt].value == 0) {
+      startAt++;
+    }
+    if (startAt >= points.length) return 0;
+    var peak = 1 + points[startAt].accumulated;
     var worst = 0.0;
-    for (final point in points) {
-      final index = 1 + point.accumulated;
+    for (var i = startAt; i < points.length; i++) {
+      final index = 1 + points[i].accumulated;
       if (index > peak) peak = index;
       if (peak > 0) {
         final dd = (peak - index) / peak;
@@ -874,25 +892,13 @@ _Span? _bounds(Client client, String currency) {
 }
 
 class _PriceCursor {
-  _PriceCursor(this.security) {
-    prices = [...security.prices]..sort((a, b) => a.date.compareTo(b.date));
-    if (security.latest != null) {
-      prices.add(security.latest!);
-      prices.sort((a, b) => a.date.compareTo(b.date));
-    }
-  }
+  _PriceCursor(this.security);
 
   final Security security;
-  late final List<Price> prices;
-  int index = 0;
   Price? current;
 
   void advanceTo(DateTime day) {
-    while (index < prices.length &&
-        !dateOnly(prices[index].date).isAfter(day)) {
-      current = prices[index];
-      index++;
-    }
+    current = priceOn(security, day);
   }
 }
 
@@ -1048,4 +1054,253 @@ double _pow(double base, double exp) {
   if (exp == 0) return 1;
   if (base <= 0) return double.nan;
   return math.pow(base, exp).toDouble();
+}
+
+/// Quote-only series used for a benchmark security.
+///
+/// The window ends on the last quote when that quote is earlier than [end].
+/// [firstHolding] is the first day the client index is non-zero. The series
+/// starts on that day, or one day earlier when the holding begins after
+/// [start], and never before the first quote.
+PerformanceSeries quoteIndex(
+  Security security, {
+  required DateTime start,
+  required DateTime end,
+  DateTime? firstHolding,
+}) {
+  final prices = [...security.prices];
+  if (security.latest != null &&
+      prices.every(
+        (price) => dateOnly(price.date) != dateOnly(security.latest!.date),
+      )) {
+    prices.add(security.latest!);
+  }
+  prices.sort((a, b) => a.date.compareTo(b.date));
+  if (prices.isEmpty) {
+    return PerformanceSeries(
+      currency: security.currency,
+      points: const [],
+      warnings: ['${security.label} has no quotes.'],
+    );
+  }
+  final intervalStart = dateOnly(start);
+  final intervalEnd = dateOnly(end);
+  final firstPrice = dateOnly(prices.first.date);
+  final lastPrice = dateOnly(prices.last.date);
+  if (firstPrice.isAfter(intervalEnd)) {
+    return PerformanceSeries(
+      currency: security.currency,
+      points: const [],
+      warnings: ['${security.label} has no quotes in this window.'],
+    );
+  }
+  var startDate = dateOnly(firstHolding ?? intervalEnd);
+  if (startDate.isAfter(intervalStart)) {
+    startDate = startDate.subtract(const Duration(days: 1));
+  }
+  if (firstPrice.isAfter(startDate)) startDate = firstPrice;
+  var endDate = intervalEnd;
+  if (lastPrice.isBefore(endDate)) endDate = lastPrice;
+  if (endDate.isBefore(startDate)) {
+    return PerformanceSeries(
+      currency: security.currency,
+      points: const [],
+      warnings: ['${security.label} has no quotes in this window.'],
+    );
+  }
+  final points = <PerformancePoint>[];
+  var previous = 0;
+  var accumulated = 0.0;
+  for (
+    var offset = 0;
+    offset <= endDate.difference(startDate).inDays;
+    offset++
+  ) {
+    final day = startDate.add(Duration(days: offset));
+    final quote = priceOn(security, day);
+    final value = quote?.value ?? 0;
+    var delta = 0.0;
+    if (offset > 0 && previous != 0) {
+      delta = (value - previous) / previous;
+      accumulated = ((accumulated + 1) * (delta + 1)) - 1;
+    }
+    points.add(
+      PerformancePoint(
+        date: day,
+        value: value,
+        delta: delta,
+        accumulated: accumulated,
+        inbound: 0,
+        outbound: 0,
+      ),
+    );
+    previous = value;
+  }
+  return PerformanceSeries(
+    currency: security.currency,
+    points: points,
+    warnings: const [],
+  );
+}
+
+/// A client that contains only [security] and the flows that belong to it.
+///
+/// Buys and sells become deliveries, with taxes removed from the amount.
+/// A dividend is kept and then removed, so the cash does not stay in the
+/// account but the dividend still counts as a return. Account taxes are
+/// dropped. This is the filter behind a single-security performance index.
+Client investmentClient(Client client, Security security) {
+  final filtered = Client(
+    version: client.version,
+    baseCurrency: client.baseCurrency,
+    securities: [security],
+  );
+  final accounts = <String, Account>{};
+  final portfolios = <String, Portfolio>{};
+
+  Account accountFor(Account source) {
+    return accounts.putIfAbsent(source.uuid, () {
+      final copy = Account(
+        uuid: source.uuid,
+        name: source.name,
+        currency: source.currency,
+      );
+      filtered.accounts.add(copy);
+      return copy;
+    });
+  }
+
+  Portfolio portfolioFor(Portfolio source) {
+    return portfolios.putIfAbsent(source.uuid, () {
+      final copy = Portfolio(
+        uuid: source.uuid,
+        name: source.name,
+        referenceAccountId: source.referenceAccountId,
+      );
+      filtered.portfolios.add(copy);
+      final reference = client.account(source.referenceAccountId);
+      if (reference != null) accountFor(reference);
+      return copy;
+    });
+  }
+
+  List<TransactionUnit> withoutTax(List<TransactionUnit> units) =>
+      units.where((unit) => unit.type != UnitType.tax).toList();
+
+  for (final portfolio in client.portfolios) {
+    for (final tx in portfolio.transactions) {
+      if (tx.securityId != security.uuid) continue;
+      final taxes = tx.unitSum(UnitType.tax);
+      switch (tx.type) {
+        case PortfolioTransactionType.buy:
+        case PortfolioTransactionType.deliveryInbound:
+          portfolioFor(portfolio).transactions.add(
+            PortfolioTransaction(
+              uuid: tx.uuid,
+              date: tx.date,
+              currency: tx.currency,
+              amount: tx.amount - taxes,
+              shares: tx.shares,
+              type: PortfolioTransactionType.deliveryInbound,
+              securityId: security.uuid,
+              note: tx.note,
+              units: withoutTax(tx.units),
+            ),
+          );
+        case PortfolioTransactionType.sell:
+        case PortfolioTransactionType.deliveryOutbound:
+          portfolioFor(portfolio).transactions.add(
+            PortfolioTransaction(
+              uuid: tx.uuid,
+              date: tx.date,
+              currency: tx.currency,
+              amount: tx.amount + taxes,
+              shares: tx.shares,
+              type: PortfolioTransactionType.deliveryOutbound,
+              securityId: security.uuid,
+              note: tx.note,
+              units: withoutTax(tx.units),
+            ),
+          );
+        case PortfolioTransactionType.transferIn:
+        case PortfolioTransactionType.transferOut:
+          portfolioFor(portfolio).transactions.add(tx);
+      }
+    }
+  }
+
+  for (final account in client.accounts) {
+    for (final tx in account.transactions) {
+      if (tx.securityId != security.uuid) continue;
+      final taxes = tx.unitSum(UnitType.tax);
+      switch (tx.type) {
+        case AccountTransactionType.dividends:
+          final gross = tx.amount + taxes;
+          accountFor(account).transactions.add(
+            AccountTransaction(
+              uuid: tx.uuid,
+              date: tx.date,
+              currency: tx.currency,
+              amount: gross,
+              type: AccountTransactionType.dividends,
+              securityId: security.uuid,
+              note: tx.note,
+              units: withoutTax(tx.units),
+            ),
+          );
+          accountFor(account).transactions.add(
+            AccountTransaction(
+              uuid: '${tx.uuid}-removal',
+              date: tx.date,
+              currency: tx.currency,
+              amount: gross,
+              type: AccountTransactionType.removal,
+            ),
+          );
+        case AccountTransactionType.fees:
+          accountFor(account).transactions.add(tx);
+          accountFor(account).transactions.add(
+            AccountTransaction(
+              uuid: '${tx.uuid}-deposit',
+              date: tx.date,
+              currency: tx.currency,
+              amount: tx.amount,
+              type: AccountTransactionType.deposit,
+            ),
+          );
+        case AccountTransactionType.feesRefund:
+          accountFor(account).transactions.add(tx);
+          accountFor(account).transactions.add(
+            AccountTransaction(
+              uuid: '${tx.uuid}-removal',
+              date: tx.date,
+              currency: tx.currency,
+              amount: tx.amount,
+              type: AccountTransactionType.removal,
+            ),
+          );
+        case AccountTransactionType.taxes:
+        case AccountTransactionType.taxRefund:
+          break;
+        default:
+          break;
+      }
+    }
+  }
+  return filtered;
+}
+
+/// Time-weighted return of one security, using [investmentClient].
+PerformanceSeries ttwrorForInvestment(
+  Client client,
+  Security security, {
+  DateTime? start,
+  DateTime? end,
+}) {
+  return ttwror(
+    investmentClient(client, security),
+    currency: security.currency,
+    start: start,
+    end: end,
+  );
 }

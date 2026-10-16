@@ -18,6 +18,7 @@ export 'src/importer.dart';
 export 'src/ledger.dart';
 export 'src/model.dart';
 export 'src/money.dart';
+export 'src/pdf_import.dart';
 export 'src/plans.dart';
 export 'src/proto_export.dart';
 export 'src/quotes.dart';

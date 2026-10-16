@@ -19,7 +19,7 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 ### Phase 2 — Figures
 
 - Account balances and signed holdings.
-- Moving-average cost in the security currency, and market value from shares times the latest quote on or before the reporting day.
+- Moving-average cost in the security currency, and market value from shares times the quote on or before the reporting day. A day before the first historic quote uses that first quote.
 - Dividend totals, gross of tax and fees on a credit.
 - True time-weighted rate of return, annualized return, and maximum drawdown. The window runs from the day before the first event through the last event. External flows are deposits, removals, and inbound or outbound deliveries. A transfer between two accounts in the same ledger is not an external flow. The first day of a window is a valuation, so a transaction on that day is not a flow.
 - Internal rate of return by Newton iteration on the same external-flow series.
@@ -27,7 +27,8 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - Per-currency series, plus a combined series that converts cash and holdings into the base currency with ECB euro reference rates. A missing rate is named and left out. The bundled history runs from 1999-01-04. A daily file can be merged from the ECB site.
 - Activity list that pairs a buy or sell’s cash leg and share leg into one row.
 - FIFO and moving-average realized gains. A sale consumes the oldest lots. A same-day portfolio transfer moves lots. The sale’s tax and fee stay on that realized row. A trade in another currency uses the gross-value unit’s rate, or the ECB rate when a rate table is supplied.
-- Volatility and semi-volatility as the deviation of log returns, excluding weekends and the default exchange holidays (New Year, Good Friday, Easter Monday, Labour Day, and 24–26 December). Drawdown duration, the last day’s delta, and absolute change after external flows. The held-shares volatility fixture matches 0.141568791460. A date before the first exchange-rate observation uses that first rate.
+- Volatility and semi-volatility as the deviation of log returns, excluding weekends and the default exchange holidays (New Year, Good Friday, Easter Monday, Labour Day, and 24–26 December). Drawdown starts on the first non-zero valuation. Drawdown duration, the last day’s delta, and absolute change after external flows. The volatility fixture matches the held-shares figure 0.141568791460, the client figure 0.200599730118 and the Basf figure 0.200573810778 through 31 January 2015, the rebought figure 0.202942041440 through 20 February 2015, and the Sap quote benchmark 0.193062749491 (quotes end 31 December 2014). A single-security series keeps that security’s buys, sells, deliveries, dividends, and fees, and drops account taxes. A date before the first exchange-rate observation uses that first rate.
+- The missing-quote Basf record (delivery on 2 January 2014, first historic quote on 3 December) matches the published security figures: 100 shares, market value 7,288.00, cost 7,748.00, delta −460.00, TTWROR −0.05937016004130102, drawdown 0.010454854039375412 over 336 days, volatility 0.010509889956936377, and semi-volatility 0.01048769375484861. IRR is −0.064326, inside the published ±0.0001 band around −0.0643.
 - Market-value chart beside the return chart.
 
 ### Phase 3 — Interface
@@ -40,6 +41,7 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - More menu: CSV import, XML export, protobuf export (ZIP with `data.portfolio`), quote refresh, and an ECB daily-rate merge. Structure can book due investment plans.
 - Quote refresh tries Yahoo Finance chart JSON, then Stooq daily CSV. Neither needs a key. Live calls can fail when the source refuses the network; the ledger stays as it was.
 - Broker CSV with English or German headers. A sample statement is in the Samples menu.
+- Comdirect purchase, sale, and dividend statements. **More → Import statement** reads a PDF with a text layer (FlateDecode streams) or the extracted text. The comdirect purchase fixture books 100 shares of LVMH for 8,627.90 EUR on 23 May 2007.
 - Investment-plan preview and booking. A purchase uses the quote on that date. Rows without a quote, or with a currency mismatch, are shown and not written.
 
 ### Phase 4 — Proof
@@ -51,8 +53,10 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 
 ## Still open
 
-- Taxes attached to a specific FIFO lot, and foreign-currency trades inside the gain report.
-- A certified match of the combined return against Portfolio Performance’s own number for the sample file. The per-currency series follows the published linking rule; the combined series uses the same rule after ECB conversion.
-- PDF broker import, and broker-specific CSV dialects beyond the Folio header and its German aliases.
+- Currency conversion rounds half-up. Portfolio Performance builds the inverse rate at 10 decimal places, half-down, and multiplies half-down. The January 2015 snapshot still matches to the cent on the test rates.
+- The snapshot categories sum to 285,431 cents, one cent under the final value of 285,432. That is the split Portfolio Performance publishes.
+- The dashboard DELTA widget shows absolute change (ending value minus opening value, after external flows). Portfolio Performance’s DELTA is the last point of totals minus invested capital.
+- Reporting-period codes cover last years and months (`L`), calendar days (`D`), and trading days (`T`). Previous year, year to date, and from-to are not parsed.
+- Broker PDF import covers comdirect purchases, sales, and dividends whose text can be extracted. Other brokers, and scanned PDFs, are not read. CSV dialects beyond the Folio header and its German aliases are not read.
 - Quote feeds beyond Yahoo and Stooq, and any source that requires a key.
-- Windows, macOS, and iOS release builds on a machine with those SDKs. GitHub Actions workflows in `.github/workflows/native.yml` build them. An Android release APK builds in this environment.
+- Windows, macOS, and iOS release builds on a machine with those SDKs. GitHub Actions workflows in `.github/workflows/native.yml` build them. An Android release APK builds in this environment. The Android emulator in this environment has not reached a booted system.

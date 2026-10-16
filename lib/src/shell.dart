@@ -185,6 +185,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     switch (action) {
       case 'csv':
         await _importCsv();
+      case 'statement':
+        await _importStatement();
       case 'xml':
         await _exportXml();
       case 'protobuf':
@@ -210,6 +212,34 @@ class _FolioShellState extends ConsumerState<FolioShell> {
       _toast(error ?? 'Imported the sample broker CSV into this ledger.');
     } catch (error) {
       _toast('Could not import the sample CSV. $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importStatement() async {
+    if (_busy) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        withData: true,
+        type: FileType.custom,
+        allowedExtensions: ['pdf', 'txt'],
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final bytes = picked.files.single.bytes;
+      if (bytes == null) {
+        _toast('That statement could not be read.');
+        return;
+      }
+      setState(() => _busy = true);
+      final error = await ref
+          .read(sessionProvider.notifier)
+          .importStatementBytes(bytes);
+      _toast(error ?? 'Imported ${picked.files.single.name}.');
+    } on StatementImportException catch (error) {
+      _toast(error.message);
+    } catch (error) {
+      _toast('Could not import the statement. $error');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -300,7 +330,9 @@ class _FolioShellState extends ConsumerState<FolioShell> {
             return AlertDialog(
               title: Text(title),
               content: SizedBox(
-                width: MediaQuery.sizeOf(context).width < 480 ? MediaQuery.sizeOf(context).width : 420,
+                width: MediaQuery.sizeOf(context).width < 480
+                    ? MediaQuery.sizeOf(context).width
+                    : 420,
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -612,6 +644,10 @@ class _TopBar extends StatelessWidget {
                   onSelected: onAction,
                   itemBuilder: (context) => const [
                     PopupMenuItem(value: 'csv', child: Text('Import CSV')),
+                    PopupMenuItem(
+                      value: 'statement',
+                      child: Text('Import statement'),
+                    ),
                     PopupMenuItem(value: 'xml', child: Text('Export XML')),
                     PopupMenuItem(
                       value: 'protobuf',
