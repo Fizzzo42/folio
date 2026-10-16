@@ -1,0 +1,3 @@
+Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
+2024-06-03,Buy,BAS,DE000BASF111,1,50.00,EUR,0,0,Sample broker buy
+2024-06-04,Dividend,BAS,DE000BASF111,,1.20,EUR,0,0.20,Sample broker dividend

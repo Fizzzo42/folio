@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'exchange.dart';
 import 'model.dart';
 import 'money.dart';
 
@@ -231,6 +232,70 @@ class PerformanceSeries {
     }
     return worst;
   }
+
+  /// Calendar days from a peak of the growth index until it is matched again.
+  int get maxDrawdownDuration {
+    if (points.isEmpty) return 0;
+    var peak = 1.0;
+    var peakDate = points.first.date;
+    var worst = 0;
+    for (final point in points) {
+      final index = 1 + point.accumulated;
+      if (index >= peak) {
+        peak = index;
+        peakDate = point.date;
+      } else {
+        final span = point.date.difference(peakDate).inDays;
+        if (span > worst) worst = span;
+      }
+    }
+    return worst;
+  }
+
+  /// Most recent day's simple return.
+  double get delta => points.isEmpty ? 0 : points.last.delta;
+
+  /// Ending value minus opening value, after putting external flows back.
+  ///
+  /// Deposits and inbound deliveries are subtracted and withdrawals are added,
+  /// so the result is the profit earned inside the portfolio.
+  int get absoluteChange {
+    if (points.isEmpty) return 0;
+    var flows = 0;
+    for (final point in points.skip(1)) {
+      flows += point.inbound - point.outbound;
+    }
+    return points.last.value - points.first.value - flows;
+  }
+
+  /// Annualized standard deviation of the daily simple returns, using a
+  /// calendar year of 365. Weekend days stay in the series, so a flat weekend
+  /// pulls the figure down.
+  double? get volatility => _annualizedDeviation(downsideOnly: false);
+
+  /// Annualized downside deviation. Positive days count as zero against a
+  /// target return of zero, and the divisor is the full number of days.
+  double? get semiVolatility => _annualizedDeviation(downsideOnly: true);
+
+  double? _annualizedDeviation({required bool downsideOnly}) {
+    if (points.length < 3) return null;
+    final deltas = points.skip(1).map((point) => point.delta).toList();
+    if (!downsideOnly) {
+      final mean = deltas.fold<double>(0, (sum, value) => sum + value) / deltas.length;
+      var sum = 0.0;
+      for (final value in deltas) {
+        final diff = value - mean;
+        sum += diff * diff;
+      }
+      final daily = math.sqrt(sum / (deltas.length - 1));
+      return daily * math.sqrt(365);
+    }
+    var sum = 0.0;
+    for (final value in deltas) {
+      if (value < 0) sum += value * value;
+    }
+    return math.sqrt(sum / deltas.length) * math.sqrt(365);
+  }
 }
 
 /// True time-weighted rate of return for one currency.
@@ -357,6 +422,194 @@ PerformanceSeries ttwror(
     previous = value;
   }
   return PerformanceSeries(currency: currency, points: points, warnings: warnings);
+}
+
+/// Time-weighted return of the whole client in [currency], converting other
+/// currencies with [rates]. Missing rates are left out and named in
+/// [PerformanceSeries.warnings].
+PerformanceSeries ttwrorConverted(
+  Client client,
+  ExchangeRates rates, {
+  required String currency,
+  DateTime? start,
+  DateTime? end,
+}) {
+  final warnings = <String>[];
+  final bounds = _boundsAny(client);
+  if (bounds == null) {
+    return PerformanceSeries(currency: currency, points: [], warnings: warnings);
+  }
+  final startDay = dateOnly(start ?? bounds.start.subtract(const Duration(days: 1)));
+  final endDay = dateOnly(end ?? bounds.end);
+  if (endDay.isBefore(startDay)) {
+    return PerformanceSeries(currency: currency, points: [], warnings: ['End date is before the start date.']);
+  }
+  final days = endDay.difference(startDay).inDays;
+  if (days > 20000) {
+    warnings.add('Performance window is longer than 20,000 days and was not calculated.');
+    return PerformanceSeries(currency: currency, points: [], warnings: warnings);
+  }
+
+  final missing = <String>{};
+  int? money(int cents, String code, DateTime day) {
+    final converted = rates.convert(cents, code, currency, day);
+    if (converted == null) missing.add(code);
+    return converted;
+  }
+
+  final accountTx = <AccountTransaction>[];
+  for (final account in client.accounts) {
+    accountTx.addAll(account.transactions);
+  }
+  accountTx.sort((a, b) => a.date.compareTo(b.date));
+  final internalTransfers = _matchedTransfers(accountTx);
+  final portfolioTx = <PortfolioTransaction>[];
+  for (final portfolio in client.portfolios) {
+    for (final tx in portfolio.transactions) {
+      portfolioTx.add(tx);
+    }
+  }
+  portfolioTx.sort((a, b) => a.date.compareTo(b.date));
+  final priceCursors = client.securities.map(_PriceCursor.new).toList();
+  var accountIndex = 0;
+  var portfolioIndex = 0;
+  final cash = <String, int>{};
+  final shares = {for (final security in client.securities) security.uuid: 0};
+
+  int valuation(DateTime day) {
+    var total = 0;
+    for (final entry in cash.entries) {
+      if (entry.value == 0) continue;
+      total += money(entry.value, entry.key, day) ?? 0;
+    }
+    for (final cursor in priceCursors) {
+      final held = shares[cursor.security.uuid] ?? 0;
+      final quote = cursor.current;
+      if (held == 0 || quote == null) continue;
+      final native = marketValueCents(held, quote.value);
+      total += money(native, cursor.security.currency, day) ?? 0;
+    }
+    return total;
+  }
+
+  final points = <PerformancePoint>[];
+  var previous = 0;
+  for (var offset = 0; offset <= days; offset++) {
+    final day = startDay.add(Duration(days: offset));
+    var inbound = 0;
+    var outbound = 0;
+    while (accountIndex < accountTx.length && !dateOnly(accountTx[accountIndex].date).isAfter(day)) {
+      final tx = accountTx[accountIndex++];
+      cash[tx.currency] = (cash[tx.currency] ?? 0) + signedAccountAmount(tx);
+      if (!dateOnly(tx.date).isAfter(startDay) || internalTransfers.contains(tx)) continue;
+      final flow = money(tx.amount, tx.currency, day);
+      if (flow == null) continue;
+      if (tx.type == AccountTransactionType.deposit || tx.type == AccountTransactionType.transferIn) {
+        inbound += flow;
+      } else if (tx.type == AccountTransactionType.removal || tx.type == AccountTransactionType.transferOut) {
+        outbound += flow;
+      }
+    }
+    while (portfolioIndex < portfolioTx.length && !dateOnly(portfolioTx[portfolioIndex].date).isAfter(day)) {
+      final tx = portfolioTx[portfolioIndex++];
+      if (tx.securityId != null) {
+        shares[tx.securityId!] = (shares[tx.securityId!] ?? 0) + signedShares(tx);
+      }
+      if (!dateOnly(tx.date).isAfter(startDay)) continue;
+      if (tx.type == PortfolioTransactionType.deliveryInbound || tx.type == PortfolioTransactionType.deliveryOutbound) {
+        final flow = money(tx.amount, tx.currency, day);
+        if (flow == null) continue;
+        if (tx.type == PortfolioTransactionType.deliveryInbound) inbound += flow;
+        if (tx.type == PortfolioTransactionType.deliveryOutbound) outbound += flow;
+      }
+    }
+    for (final cursor in priceCursors) {
+      cursor.advanceTo(day);
+    }
+    final value = valuation(day);
+    double delta = 0;
+    var accumulated = points.isEmpty ? 0.0 : points.last.accumulated;
+    if (offset > 0) {
+      final denominator = previous + inbound;
+      if (denominator != 0) {
+        delta = (value + outbound) / denominator - 1;
+      }
+      accumulated = ((accumulated + 1) * (delta + 1)) - 1;
+    }
+    points.add(PerformancePoint(
+      date: day,
+      value: value,
+      delta: delta,
+      accumulated: accumulated,
+      inbound: inbound,
+      outbound: outbound,
+    ));
+    previous = value;
+  }
+  if (missing.isNotEmpty) {
+    final codes = missing.toList()..sort();
+    warnings.add('${codes.join(', ')} ${codes.length == 1 ? 'has' : 'have'} no euro rate, so ${codes.length == 1 ? 'it is' : 'they are'} left out of the $currency total.');
+  }
+  return PerformanceSeries(currency: currency, points: points, warnings: warnings);
+}
+
+_Span? _boundsAny(Client client) {
+  DateTime? min;
+  DateTime? max;
+  void consider(DateTime date) {
+    final day = dateOnly(date);
+    if (min == null || day.isBefore(min!)) min = day;
+    if (max == null || day.isAfter(max!)) max = day;
+  }
+
+  for (final account in client.accounts) {
+    for (final tx in account.transactions) {
+      consider(tx.date);
+    }
+  }
+  for (final security in client.securities) {
+    for (final price in security.prices) {
+      consider(price.date);
+    }
+    if (security.latest != null) consider(security.latest!.date);
+  }
+  for (final portfolio in client.portfolios) {
+    for (final tx in portfolio.transactions) {
+      consider(tx.date);
+    }
+  }
+  if (min == null || max == null) return null;
+  return _Span(min!, max!);
+}
+
+/// Cash plus holdings, marked in [currency] with [rates].
+int? portfolioTotal(Client client, ExchangeRates rates, {required String currency, DateTime? asOf}) {
+  final day = dateOnly(asOf ?? DateTime.utc(9999, 12, 31));
+  var total = 0;
+  var missing = false;
+  for (final account in client.accounts) {
+    final balance = accountBalance(account, asOf: asOf);
+    if (balance == 0) continue;
+    final converted = rates.convert(balance, account.currency, currency, day);
+    if (converted == null) {
+      missing = true;
+      continue;
+    }
+    total += converted;
+  }
+  for (final holding in holdingsOf(client, asOf: asOf)) {
+    final value = holding.marketValue;
+    if (value == null || value == 0) continue;
+    final on = holding.quoteDate ?? day;
+    final converted = rates.convert(value, holding.security.currency, currency, on);
+    if (converted == null) {
+      missing = true;
+      continue;
+    }
+    total += converted;
+  }
+  if (missing && total == 0) return null;
+  return total;
 }
 
 /// Transfers between two accounts of the same currency are internal. A transfer
@@ -496,7 +749,14 @@ double? irr(List<DateTime> dates, List<double> values) {
 
 /// IRR of one currency from the day before the first event through [end].
 double? portfolioIrr(Client client, {required String currency, DateTime? end}) {
-  final series = ttwror(client, currency: currency, end: end);
+  return irrOfSeries(ttwror(client, currency: currency, end: end));
+}
+
+double? portfolioIrrConverted(Client client, ExchangeRates rates, {required String currency, DateTime? end}) {
+  return irrOfSeries(ttwrorConverted(client, rates, currency: currency, end: end));
+}
+
+double? irrOfSeries(PerformanceSeries series) {
   if (series.points.length < 2) return null;
   final dates = <DateTime>[];
   final values = <double>[];

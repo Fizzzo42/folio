@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:archive/archive.dart';
@@ -29,47 +30,64 @@ void main() {
     expect(rate!, closeTo(0, 1e-4));
   });
 
-  test('ttwror links a price move and ignores the purchase as an external flow', () {
-    final security = Security(uuid: 'sec', name: 'Widget', currency: 'EUR');
-    security.prices.add(Price(date: DateTime.utc(2020, 1, 1), value: 100 * quoteFactor));
-    security.prices.add(Price(date: DateTime.utc(2020, 1, 2), value: 110 * quoteFactor));
-    final account = Account(uuid: 'acc', name: 'Cash', currency: 'EUR');
-    account.transactions.add(AccountTransaction(
-      uuid: 'dep',
-      date: DateTime.utc(2020, 1, 1),
-      currency: 'EUR',
-      amount: 10000,
-      type: AccountTransactionType.deposit,
-    ));
-    account.transactions.add(AccountTransaction(
-      uuid: 'buy-cash',
-      date: DateTime.utc(2020, 1, 1),
-      currency: 'EUR',
-      amount: 10000,
-      type: AccountTransactionType.buy,
-      securityId: 'sec',
-    ));
-    final portfolio = Portfolio(uuid: 'pf', name: 'Depot', referenceAccountId: 'acc');
-    portfolio.transactions.add(PortfolioTransaction(
-      uuid: 'buy',
-      date: DateTime.utc(2020, 1, 1),
-      currency: 'EUR',
-      amount: 10000,
-      shares: shareFactor,
-      type: PortfolioTransactionType.buy,
-      securityId: 'sec',
-    ));
-    final client = Client(
-      baseCurrency: 'EUR',
-      securities: [security],
-      accounts: [account],
-      portfolios: [portfolio],
-    );
+  test(
+    'ttwror links a price move and ignores the purchase as an external flow',
+    () {
+      final security = Security(uuid: 'sec', name: 'Widget', currency: 'EUR');
+      security.prices.add(
+        Price(date: DateTime.utc(2020, 1, 1), value: 100 * quoteFactor),
+      );
+      security.prices.add(
+        Price(date: DateTime.utc(2020, 1, 2), value: 110 * quoteFactor),
+      );
+      final account = Account(uuid: 'acc', name: 'Cash', currency: 'EUR');
+      account.transactions.add(
+        AccountTransaction(
+          uuid: 'dep',
+          date: DateTime.utc(2020, 1, 1),
+          currency: 'EUR',
+          amount: 10000,
+          type: AccountTransactionType.deposit,
+        ),
+      );
+      account.transactions.add(
+        AccountTransaction(
+          uuid: 'buy-cash',
+          date: DateTime.utc(2020, 1, 1),
+          currency: 'EUR',
+          amount: 10000,
+          type: AccountTransactionType.buy,
+          securityId: 'sec',
+        ),
+      );
+      final portfolio = Portfolio(
+        uuid: 'pf',
+        name: 'Depot',
+        referenceAccountId: 'acc',
+      );
+      portfolio.transactions.add(
+        PortfolioTransaction(
+          uuid: 'buy',
+          date: DateTime.utc(2020, 1, 1),
+          currency: 'EUR',
+          amount: 10000,
+          shares: shareFactor,
+          type: PortfolioTransactionType.buy,
+          securityId: 'sec',
+        ),
+      );
+      final client = Client(
+        baseCurrency: 'EUR',
+        securities: [security],
+        accounts: [account],
+        portfolios: [portfolio],
+      );
 
-    final series = ttwror(client, currency: 'EUR');
-    expect(series.ttwror, closeTo(0.10, 1e-9));
-    expect(series.points.last.value, 11000);
-  });
+      final series = ttwror(client, currency: 'EUR');
+      expect(series.ttwror, closeTo(0.10, 1e-9));
+      expect(series.points.last.value, 11000);
+    },
+  );
 
   test('moving average cost reduces in proportion to shares sold', () {
     final client = _book(
@@ -89,18 +107,25 @@ void main() {
 
   test('dividends report net cash and gross value before tax', () {
     final account = Account(uuid: 'a', name: 'Cash', currency: 'EUR');
-    account.transactions.add(AccountTransaction(
-      uuid: 'd',
-      date: DateTime.utc(2019, 5, 27),
-      currency: 'EUR',
-      amount: 1007,
-      shares: 70 * shareFactor,
-      type: AccountTransactionType.dividends,
-      securityId: 'sec',
-      exDate: DateTime.utc(2019, 5, 23),
-      units: [TransactionUnit(type: UnitType.tax, currency: 'EUR', amount: 393)],
-    ));
-    final client = Client(accounts: [account], securities: [Security(uuid: 'sec', name: 'CBK', currency: 'EUR')]);
+    account.transactions.add(
+      AccountTransaction(
+        uuid: 'd',
+        date: DateTime.utc(2019, 5, 27),
+        currency: 'EUR',
+        amount: 1007,
+        shares: 70 * shareFactor,
+        type: AccountTransactionType.dividends,
+        securityId: 'sec',
+        exDate: DateTime.utc(2019, 5, 23),
+        units: [
+          TransactionUnit(type: UnitType.tax, currency: 'EUR', amount: 393),
+        ],
+      ),
+    );
+    final client = Client(
+      accounts: [account],
+      securities: [Security(uuid: 'sec', name: 'CBK', currency: 'EUR')],
+    );
     final total = dividendTotals(client).single;
     expect(total.net, 1007);
     expect(total.gross, 1400);
@@ -116,7 +141,10 @@ void main() {
 
   test('xml xpath references share one latest price', () {
     final result = _import('client_with_relative_references.xml');
-    expect(result.client.securities[1].latest!.value, result.client.securities[0].latest!.value);
+    expect(
+      result.client.securities[1].latest!.value,
+      result.client.securities[0].latest!.value,
+    );
   });
 
   test('version 25 quotes and shares are upgraded to the current scale', () {
@@ -178,24 +206,40 @@ void main() {
     expect(client.securities[0].latest!.high, -1);
   });
 
-  test('account performance sample keeps the cash balance and upgraded BASF quote', () {
-    final client = _import('account_performance_tax_refund.xml').client;
-    expect(client.securities.single.name, 'Basf SE');
-    expect(client.securities.single.prices.first.value, 7748000000);
-    expect(accountBalance(client.accounts.single), 990000);
-    expect(client.portfolios.single.referenceAccountId, client.accounts.single.uuid);
-  });
+  test(
+    'account performance sample keeps the cash balance and upgraded BASF quote',
+    () {
+      final client = _import('account_performance_tax_refund.xml').client;
+      expect(client.securities.single.name, 'Basf SE');
+      expect(client.securities.single.prices.first.value, 7748000000);
+      expect(accountBalance(client.accounts.single), 990000);
+      expect(
+        client.portfolios.single.referenceAccountId,
+        client.accounts.single.uuid,
+      );
+    },
+  );
 
   test('performance snapshot resolves cross-entry references', () {
     final client = _import('client_performance_snapshot.xml').client;
     expect(client.baseCurrency, 'EUR');
-    expect(client.accounts.map((a) => a.name), ['Cash Account 1', 'Cach Account 2']);
+    expect(client.accounts.map((a) => a.name), [
+      'Cash Account 1',
+      'Cach Account 2',
+    ]);
     expect(accountBalance(client.accounts[0]), 101265);
-    expect(client.portfolios.map((p) => p.name), ['Securities Account 1', 'Securities Account 2']);
+    expect(client.portfolios.map((p) => p.name), [
+      'Securities Account 1',
+      'Securities Account 2',
+    ]);
 
     final basf = client.securities.firstWhere((s) => s.name!.contains('BASF'));
-    final apple = client.securities.firstWhere((s) => s.name!.contains('APPLE'));
-    final byId = {for (final holding in holdingsOf(client)) holding.security.uuid: holding};
+    final apple = client.securities.firstWhere(
+      (s) => s.name!.contains('APPLE'),
+    );
+    final byId = {
+      for (final holding in holdingsOf(client)) holding.security.uuid: holding,
+    };
     expect(byId[basf.uuid]!.shares, 14 * shareFactor);
     expect(byId[apple.uuid]!.shares, 3 * shareFactor);
 
@@ -206,15 +250,23 @@ void main() {
     expect(dividend.net, 1020);
   });
 
-  test('classification file keeps taxonomy assignments and 4-decimal quotes', () {
-    final client = _import('classification_test_case.xml').client;
-    final adidas = client.securities.firstWhere((s) => s.name == 'Adidas AG');
-    expect(adidas.prices.first.value, 4966000000);
-    final taxonomy = client.taxonomies.firstWhere((t) => t.name == 'case_1');
-    final assigned = _assignments(taxonomy.root);
-    expect(assigned.any((a) => a.investmentVehicleId == adidas.uuid && a.weight == 10000), isTrue);
-    expect(client.taxonomies, hasLength(12));
-  });
+  test(
+    'classification file keeps taxonomy assignments and 4-decimal quotes',
+    () {
+      final client = _import('classification_test_case.xml').client;
+      final adidas = client.securities.firstWhere((s) => s.name == 'Adidas AG');
+      expect(adidas.prices.first.value, 4966000000);
+      final taxonomy = client.taxonomies.firstWhere((t) => t.name == 'case_1');
+      final assigned = _assignments(taxonomy.root);
+      expect(
+        assigned.any(
+          (a) => a.investmentVehicleId == adidas.uuid && a.weight == 10000,
+        ),
+        isTrue,
+      );
+      expect(client.taxonomies, hasLength(12));
+    },
+  );
 
   test('client 69 xml and protobuf describe the same dividend', () {
     final xml = _import('client69.xml').client;
@@ -224,7 +276,10 @@ void main() {
     expect(binary.securities.single.name, xml.securities.single.name);
     expect(binary.securities.single.isin, 'DE000CBK1001');
     expect(binary.accounts.single.name, 'dividendExdate');
-    expect(binary.portfolios.single.referenceAccountId, binary.accounts.single.uuid);
+    expect(
+      binary.portfolios.single.referenceAccountId,
+      binary.accounts.single.uuid,
+    );
 
     final fromXml = xml.accounts.single.transactions.single;
     final fromBinary = binary.accounts.single.transactions.single;
@@ -239,8 +294,10 @@ void main() {
   });
 
   test('zipped xml and encrypted files are detected', () {
-    const xml = '<client><version>70</version><baseCurrency>EUR</baseCurrency><securities/><accounts/><portfolios/></client>';
-    final archive = Archive()..addFile(ArchiveFile('data.xml', xml.length, xml.codeUnits));
+    const xml =
+        '<client><version>70</version><baseCurrency>EUR</baseCurrency><securities/><accounts/><portfolios/></client>';
+    final archive = Archive()
+      ..addFile(ArchiveFile('data.xml', xml.length, xml.codeUnits));
     final zipped = ZipEncoder().encode(archive);
     final imported = importPortfolioBytes(zipped);
     expect(imported.kind, PortfolioFileKind.xmlZip);
@@ -253,11 +310,25 @@ void main() {
   });
 
   test('json round trip keeps a trade', () {
-    final client = Client(baseCurrency: 'USD', securities: [
-      Security(uuid: 's', name: 'Fund', currency: 'USD', prices: [Price(date: DateTime.utc(2024, 1, 1), value: 5 * quoteFactor)]),
-    ]);
+    final client = Client(
+      baseCurrency: 'USD',
+      securities: [
+        Security(
+          uuid: 's',
+          name: 'Fund',
+          currency: 'USD',
+          prices: [
+            Price(date: DateTime.utc(2024, 1, 1), value: 5 * quoteFactor),
+          ],
+        ),
+      ],
+    );
     addAccount(client, name: 'Broker', currency: 'USD');
-    addPortfolio(client, name: 'Taxable', referenceAccountId: client.accounts.single.uuid);
+    addPortfolio(
+      client,
+      name: 'Taxable',
+      referenceAccountId: client.accounts.single.uuid,
+    );
     addTrade(
       client,
       portfolio: client.portfolios.single,
@@ -271,12 +342,19 @@ void main() {
     );
     final restored = Client.fromJson(client.toJson());
     expect(restored.accounts.single.transactions.single.amount, 125000);
-    expect(restored.portfolios.single.transactions.single.shares, parseScaled('2.5', shareScale));
+    expect(
+      restored.portfolios.single.transactions.single.shares,
+      parseScaled('2.5', shareScale),
+    );
     expect(holdingsOf(restored).single.shares, parseScaled('2.5', shareScale));
   });
 
   test('a sale cannot exceed shares held in that portfolio', () {
-    final client = _book(buys: [(shares: shareFactor, amount: 10000)], sells: [], quote: quoteFactor);
+    final client = _book(
+      buys: [(shares: shareFactor, amount: 10000)],
+      sells: [],
+      quote: quoteFactor,
+    );
     expect(
       () => addTrade(
         client,
@@ -291,6 +369,273 @@ void main() {
       throwsA(isA<LedgerException>()),
     );
   });
+
+  test('ECB rates convert through the euro and carry the previous day', () {
+    final rates = ExchangeRates.parseCsv(
+      'date,USD,GBP\n2023-05-24,1.0785,0.86993\n2023-05-26,1.0800,0.87000\n',
+    );
+    expect(
+      rates.perEuro('USD', DateTime.utc(2023, 5, 24)),
+      parseScaled('1.0785', quoteScale),
+    );
+    expect(
+      rates.perEuro('USD', DateTime.utc(2023, 5, 25)),
+      parseScaled('1.0785', quoteScale),
+    );
+    expect(rates.convert(10000, 'USD', 'EUR', DateTime.utc(2023, 5, 24)), 9272);
+    expect(
+      rates.convert(10000, 'EUR', 'EUR', DateTime.utc(2023, 5, 24)),
+      10000,
+    );
+
+    final bundled = ExchangeRates.parseCsv(
+      File('assets/ecb/eurofxref.csv').readAsStringSync(),
+    );
+    expect(
+      bundled.perEuro('USD', DateTime.utc(2023, 5, 24)),
+      parseScaled('1.0785', quoteScale),
+    );
+    expect(
+      bundled.perEuro('GBP', DateTime.utc(2015, 1, 2)),
+      parseScaled('0.78', quoteScale),
+    );
+  });
+
+  test('a foreign deposit is valued in the base currency', () {
+    final rates = ExchangeRates.parseCsv('date,USD\n2024-01-01,2\n');
+    final client = Client(baseCurrency: 'EUR');
+    final account = addAccount(client, name: 'Dollar', currency: 'USD');
+    addCashTransaction(
+      client,
+      account: account,
+      type: AccountTransactionType.deposit,
+      date: DateTime.utc(2024, 1, 2),
+      amount: 10000,
+    );
+    final series = ttwrorConverted(client, rates, currency: 'EUR');
+    expect(series.points.last.value, 5000);
+    expect(series.ttwror, closeTo(0, 1e-9));
+    expect(series.warnings, isEmpty);
+    expect(
+      portfolioTotal(
+        client,
+        rates,
+        currency: 'EUR',
+        asOf: DateTime.utc(2024, 1, 2),
+      ),
+      5000,
+    );
+  });
+
+  test(
+    'volatility, drawdown duration, and absolute change use the daily series',
+    () {
+      final series = PerformanceSeries(
+        currency: 'EUR',
+        warnings: const [],
+        points: [
+          PerformancePoint(
+            date: DateTime.utc(2024, 1, 1),
+            value: 10000,
+            delta: 0,
+            accumulated: 0,
+            inbound: 0,
+            outbound: 0,
+          ),
+          PerformancePoint(
+            date: DateTime.utc(2024, 1, 2),
+            value: 11000,
+            delta: 0.1,
+            accumulated: 0.1,
+            inbound: 0,
+            outbound: 0,
+          ),
+          PerformancePoint(
+            date: DateTime.utc(2024, 1, 3),
+            value: 9900,
+            delta: -0.1,
+            accumulated: -0.01,
+            inbound: 0,
+            outbound: 0,
+          ),
+        ],
+      );
+      expect(series.absoluteChange, -100);
+      expect(series.delta, -0.1);
+      expect(series.maxDrawdownDuration, 1);
+      expect(series.volatility, isNotNull);
+      expect(series.semiVolatility, isNotNull);
+      expect(series.volatility!, greaterThan(0));
+    },
+  );
+
+  test('fifo and moving average realize different gains on a partial sale', () {
+    final client = _book(
+      buys: [
+        (shares: 10 * shareFactor, amount: 10000),
+        (shares: 10 * shareFactor, amount: 30000),
+      ],
+      sells: [(shares: 15 * shareFactor, amount: 40000)],
+      quote: 2 * quoteFactor,
+    );
+    final report = gainReport(client);
+    expect(report.fifo.single.cost, 25000);
+    expect(report.fifo.single.gain, 15000);
+    expect(report.average.single.cost, 30000);
+    expect(report.average.single.gain, 10000);
+    expect(report.total(report.fifo, 'EUR'), 15000);
+  });
+
+  test('quote files from Yahoo and Stooq become price points', () {
+    final stamp = DateTime.utc(2024, 1, 2).millisecondsSinceEpoch ~/ 1000;
+    final yahoo = parseYahooChart(
+      '{"chart":{"result":[{"timestamp":[$stamp],"indicators":{"quote":[{"close":[46.425]}]}}]}}',
+    );
+    expect(yahoo.single.value, parseScaled('46.425', quoteScale));
+    final stooq = parseStooqCsv(
+      'Date,Open,High,Low,Close,Volume\n2024-01-02,1,2,1,46.425,10\n',
+    );
+    expect(stooq.single.value, parseScaled('46.425', quoteScale));
+    final basf = Security(
+      uuid: 's',
+      name: 'BASF',
+      currency: 'EUR',
+      tickerSymbol: 'BAS',
+    );
+    expect(yahooSymbols(basf), ['BAS', 'BAS.DE']);
+    expect(stooqSymbols(basf), ['bas.de']);
+  });
+
+  test('a broker csv buys shares and books a dividend', () {
+    final client = Client(baseCurrency: 'EUR');
+    importBrokerCsv(client, '''
+Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
+2024-02-01,Buy,BAS,DE000BASF111,2,100.00,EUR,1.00,0,open
+01.03.2024,Dividende,BAS,DE000BASF111,,5.00,EUR,0,1.25,div
+''');
+    expect(client.securities.single.isin, 'DE000BASF111');
+    expect(holdingsOf(client).single.shares, 2 * shareFactor);
+    expect(accountBalance(client.accounts.single), -9500);
+    expect(client.accounts.single.transactions.last.unitSum(UnitType.tax), 125);
+  });
+
+  test('due plan bookings can be written once', () {
+    final client = Client(baseCurrency: 'EUR');
+    final account = addAccount(client, name: 'Cash', currency: 'EUR');
+    client.plans.add(
+      InvestmentPlan(
+        name: 'Monthly',
+        accountId: account.uuid,
+        type: 'DEPOSIT',
+        start: DateTime.utc(2024, 1, 15),
+        interval: 1,
+        amount: 10000,
+      ),
+    );
+    final due = duePlanBookings(client, today: DateTime.utc(2024, 3, 20));
+    expect(due.map((row) => row.date.month), [1, 2, 3]);
+    for (final row in due) {
+      bookPlan(client, row);
+    }
+    expect(accountBalance(account), 30000);
+    expect(duePlanBookings(client, today: DateTime.utc(2024, 3, 20)), isEmpty);
+  });
+
+  test('xml and protobuf round trip the sample dividend and a purchase', () {
+    final snapshot = _import('client_performance_snapshot.xml');
+    expect(
+      snapshot.warnings.where(
+        (warning) =>
+            warning.contains('Dashboard') || warning.contains('attribute'),
+      ),
+      isEmpty,
+    );
+    expect(snapshot.client.dashboards.single.name, 'Dashboard');
+    expect(
+      snapshot.client.dashboards.single.columns.first.widgets.any(
+        (widget) => widget.type == 'TTWROR',
+      ),
+      isTrue,
+    );
+    expect(
+      snapshot.client.attributeTypes.any((type) => type.id == 'ter'),
+      isTrue,
+    );
+    expect(snapshot.client.configurationSets, isNotEmpty);
+
+    final again = importPortfolioBytes(
+      utf8.encode(exportPortfolioXml(snapshot.client)),
+    ).client;
+    expect(
+      accountBalance(
+        again.accounts.firstWhere(
+          (account) => account.name == 'Cash Account 1',
+        ),
+      ),
+      101265,
+    );
+    final originalShares = {
+      for (final holding in holdingsOf(snapshot.client))
+        holding.security.isin: holding.shares,
+    };
+    final roundTripShares = {
+      for (final holding in holdingsOf(again))
+        holding.security.isin: holding.shares,
+    };
+    expect(roundTripShares, originalShares);
+    expect(again.dashboards.single.name, 'Dashboard');
+    expect(again.attributeTypes.any((type) => type.id == 'ter'), isTrue);
+
+    final dividend = _import('client69.xml').client;
+    final restored = importPortfolioBytes(
+      exportPortfolioProtobuf(dividend),
+    ).client;
+    final fromZip = importPortfolioBytes(exportPortfolioZip(dividend)).client;
+    expect(restored.securities.single.isin, 'DE000CBK1001');
+    expect(
+      fromZip.accounts.single.transactions.single.amount,
+      dividend.accounts.single.transactions.single.amount,
+    );
+    expect(
+      restored.accounts.single.transactions.single.amount,
+      dividend.accounts.single.transactions.single.amount,
+    );
+    expect(
+      restored.accounts.single.transactions.single.unitSum(UnitType.tax),
+      393,
+    );
+    expect(
+      dateOnly(restored.accounts.single.transactions.single.date),
+      DateTime.utc(2019, 5, 27),
+    );
+
+    final bought = _book(
+      buys: [(shares: 2 * shareFactor, amount: 5000)],
+      sells: [],
+      quote: quoteFactor,
+    );
+    bought.accounts.single.transactions.add(
+      AccountTransaction(
+        uuid: 'cash-buy',
+        date: bought.portfolios.single.transactions.single.date,
+        currency: 'EUR',
+        amount: 5000,
+        type: AccountTransactionType.buy,
+        securityId: 'sec',
+      ),
+    );
+    final boughtAgain = importPortfolioBytes(
+      exportPortfolioProtobuf(bought),
+    ).client;
+    expect(
+      boughtAgain.portfolios.single.transactions.single.shares,
+      2 * shareFactor,
+    );
+    expect(
+      boughtAgain.accounts.single.transactions.single.type,
+      AccountTransactionType.buy,
+    );
+  });
 }
 
 ImportResult _import(String name) {
@@ -299,7 +644,10 @@ ImportResult _import(String name) {
 }
 
 List<Assignment> _assignments(ClassificationNode node) {
-  return [...node.assignments, for (final child in node.children) ..._assignments(child)];
+  return [
+    ...node.assignments,
+    for (final child in node.children) ..._assignments(child),
+  ];
 }
 
 Client _book({
@@ -313,28 +661,36 @@ Client _book({
   final portfolio = Portfolio(uuid: 'pf', name: 'Depot');
   var day = 1;
   for (final buy in buys) {
-    portfolio.transactions.add(PortfolioTransaction(
-      uuid: 'b$day',
-      date: DateTime.utc(2024, 1, day),
-      currency: 'EUR',
-      amount: buy.amount,
-      shares: buy.shares,
-      type: PortfolioTransactionType.buy,
-      securityId: 'sec',
-    ));
+    portfolio.transactions.add(
+      PortfolioTransaction(
+        uuid: 'b$day',
+        date: DateTime.utc(2024, 1, day),
+        currency: 'EUR',
+        amount: buy.amount,
+        shares: buy.shares,
+        type: PortfolioTransactionType.buy,
+        securityId: 'sec',
+      ),
+    );
     day++;
   }
   for (final sell in sells) {
-    portfolio.transactions.add(PortfolioTransaction(
-      uuid: 's$day',
-      date: DateTime.utc(2024, 1, day),
-      currency: 'EUR',
-      amount: sell.amount,
-      shares: sell.shares,
-      type: PortfolioTransactionType.sell,
-      securityId: 'sec',
-    ));
+    portfolio.transactions.add(
+      PortfolioTransaction(
+        uuid: 's$day',
+        date: DateTime.utc(2024, 1, day),
+        currency: 'EUR',
+        amount: sell.amount,
+        shares: sell.shares,
+        type: PortfolioTransactionType.sell,
+        securityId: 'sec',
+      ),
+    );
     day++;
   }
-  return Client(securities: [security], accounts: [account], portfolios: [portfolio]);
+  return Client(
+    securities: [security],
+    accounts: [account],
+    portfolios: [portfolio],
+  );
 }

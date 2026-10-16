@@ -14,7 +14,7 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - Historical scale upgrades for file versions before the current money (2 dp), share (8 dp), and quote (8 dp) scales. A shared price object is scaled once.
 - Versions before 29 are forced to EUR, matching the original upgrade.
 - Encrypted files are detected and rejected. Password decryption is not implemented.
-- Dashboards and custom attribute types are skipped, with a warning.
+- Dashboards, custom attribute types, and saved configuration sets are imported. Attribute values on a security, account, portfolio, or plan are kept as strings. The structure page lists dashboard widgets and attribute definitions. It does not recompute each Portfolio Performance widget type; the overview already shows those measures.
 
 ### Phase 2 — Figures
 
@@ -23,55 +23,38 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - Dividend totals, gross of tax and fees on a credit.
 - True time-weighted rate of return, annualized return, and maximum drawdown. The window runs from the day before the first event through the last event.
 - Internal rate of return by Newton iteration on the same external-flow series.
-- Per-currency series. Other currencies are excluded rather than converted.
+- Per-currency series, plus a combined series that converts cash and holdings into the base currency with ECB euro reference rates. A missing rate is named and left out. The bundled history runs from 1999-01-04. A daily file can be merged from the ECB site.
 - Activity list that pairs a buy or sell’s cash leg and share leg into one row.
+- FIFO and moving-average realized gains. A sale consumes the oldest lots. A same-day portfolio transfer moves lots. Trades whose currency is not the security currency are left out of the gain report.
+- Volatility and semi-volatility (sample and downside deviation of daily returns, scaled by √365), drawdown duration, the last day’s delta, and absolute change after external flows.
+- Market-value chart beside the return chart.
 
 ### Phase 3 — Interface
 
 - Overview with cash, holdings, return, IRR, dividends, the return chart, and previews.
 - Holdings, filterable activity, accounts, securities search, and a quote chart for a security.
 - Classifications, watchlists, bookmarks, and investment plans, including on a narrow layout.
-- Samples menu, open-file import, and local persistence of the working ledger.
+- Samples menu, open-file import, and local persistence of the working ledger. Exchange rates are loaded from the bundled CSV and are not stored in the session snapshot.
 - Recording a deposit, withdrawal, dividend, buy, sell, security, or account. A sale cannot exceed the shares in that portfolio. A buy requires the account currency to match the security.
+- More menu: CSV import, XML export, protobuf export (ZIP with `data.portfolio`), quote refresh, and an ECB daily-rate merge. Structure can book due investment plans.
+- Quote refresh tries Yahoo Finance chart JSON, then Stooq daily CSV. Neither needs a key. Live calls can fail when the source refuses the network; the ledger stays as it was.
+- Broker CSV with English or German headers. A sample statement is in the Samples menu.
+- Investment-plan preview and booking. A purchase uses the quote on that date. Rows without a quote, or with a currency mismatch, are shown and not written.
 
 ### Phase 4 — Proof
 
-- Unit tests for the importer, scale upgrades, reference resolution, protobuf parity, TTWROR, IRR, moving-average cost, and the sell guard.
-- Widget tests for the sample balance, holdings, quote dialog, a recorded deposit, the protobuf sample, and classifications on a narrow window.
+- Unit tests for the importer, scale upgrades, reference resolution, protobuf parity, TTWROR, IRR, moving-average cost, the sell guard, ECB conversion, FIFO, volatility, quote parsers, CSV import, plan booking, and XML and protobuf round trips (including a zipped protobuf).
+- Widget tests for the sample balance, holdings, quote dialog, a recorded deposit, the protobuf sample, classifications on a narrow window, the dashboard and attribute list, and the sample broker CSV.
 - Web and Linux release builds.
+- XML and protobuf writers. The round trip preserves balances, holdings, the sample dividend, dashboards, and attribute types. It is a semantic match, not a byte-identical XStream document. Encrypted files are still not written.
 
-## Next, in order
+## Still open
 
-Each phase is worth doing only with fixtures that lock the numbers.
-
-### Historical exchange rates
-
-Load a rate series (the European Central Bank rates Portfolio Performance ships are the obvious source) and convert holdings and external flows into the base currency. Until then the overview keeps one series per currency and says so. Do not display a combined return that pretends the currencies are equal.
-
-### Trade matching
-
-FIFO and the original’s moving-average capital-gains report, including partial sales and same-day lots. Folio already has moving-average cost for the open position. Realized gains, and the taxes that attach to a specific lot, need their own tests.
-
-### Volatility and asset history
-
-Standard deviation of the daily time-weighted returns, and a chart of market value beside the return chart. Skip these until the exchange-rate phase, or they will describe a single currency and look like a whole-portfolio number.
-
-### Quote feeds
-
-Read-only refresh from a public price source the user configures, stored as ordinary price points. No background daemon in the first cut. The bookmark patterns already imported from the file are labels, not a license to scrape.
-
-### Broker statements
-
-CSV import for a small set of brokers, mapped into the existing buy, sell, dividend, and fee types. PDF import waits until a CSV path is boring and tested.
-
-### Investment plans
-
-The file already stores plan name, amount, interval, and start. Generating the future bookings is a ledger feature, not a new model. It needs a preview before anything is written.
-
-### Writing files
-
-Export Folio’s own JSON is already the local session. Writing Portfolio Performance XML, then protobuf, comes after the model covers every field those writers emit. Round-trip tests against the fixtures are the bar. Encryption stays unsupported.
-
-### Everything else
-
-Dashboards, the full attribute-type system, and mobile-store packaging are useful later. They do not change a holding or a return, so they wait.
+- Password decryption and writing encrypted files.
+- Taxes attached to a specific FIFO lot, and foreign-currency trades inside the gain report.
+- A certified match of the combined return against Portfolio Performance’s own number for the sample file. The per-currency series follows the published linking rule; the combined series uses the same rule after ECB conversion.
+- Dashboard widgets as a live grid. The structure page lists the saved widgets; the overview computes the measures.
+- Percent and amount attribute converters. Values stay strings.
+- PDF broker import, and broker-specific CSV dialects beyond the Folio header and its German aliases.
+- Quote feeds beyond Yahoo and Stooq, and any source that requires a key.
+- Windows, macOS, iOS, and Android release builds. The projects are in the tree; this environment compiles web and Linux.

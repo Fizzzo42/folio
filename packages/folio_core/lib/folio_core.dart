@@ -9,7 +9,14 @@ library;
 
 export 'src/activity.dart';
 export 'src/calculations.dart';
+export 'src/csv_import.dart';
+export 'src/exchange.dart';
+export 'src/gains.dart';
 export 'src/importer.dart';
 export 'src/ledger.dart';
 export 'src/model.dart';
 export 'src/money.dart';
+export 'src/plans.dart';
+export 'src/proto_export.dart';
+export 'src/quotes.dart';
+export 'src/xml_export.dart';

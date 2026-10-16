@@ -13,10 +13,15 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(const FolioApp());
+    // The ECB history is large enough that the test binding only finishes
+    // reading it on the real event loop.
+    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 8)));
     await tester.pumpAndSettle();
   }
 
-  testWidgets('sample portfolio shows cash, holdings, and a security quote', (tester) async {
+  testWidgets('sample portfolio shows cash, holdings, and a security quote', (
+    tester,
+  ) async {
     await launch(tester, const Size(1280, 900));
 
     expect(find.textContaining('performance snapshot'), findsWidgets);
@@ -65,6 +70,8 @@ void main() {
     await tester.tap(find.text('Protobuf dividend'));
     await tester.pumpAndSettle();
 
+    expect(find.textContaining('protobuf dividend'), findsWidgets);
+    await tester.scrollUntilVisible(find.textContaining('Commerzbank'), 400);
     expect(find.textContaining('Commerzbank'), findsWidgets);
     expect(find.text('10.07'), findsWidgets);
     await tester.tap(find.text('Accounts'));
@@ -84,5 +91,36 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Classifications'), findsOneWidget);
     expect(find.textContaining('case_1'), findsWidgets);
+  });
+
+  testWidgets('structure lists the sample dashboard and custom attributes', (
+    tester,
+  ) async {
+    await launch(tester, const Size(1280, 900));
+
+    await tester.tap(find.text('Structure'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Dashboard'), findsWidgets);
+    expect(find.text('Custom attributes'), findsOneWidget);
+    expect(find.textContaining('TTWROR'), findsWidgets);
+    expect(find.textContaining('Gesamtkostenquote'), findsOneWidget);
+  });
+
+  testWidgets('the sample broker CSV changes the euro cash balance', (
+    tester,
+  ) async {
+    await launch(tester, const Size(1280, 900));
+
+    await tester.tap(find.text('Samples'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Broker CSV'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('963.85'), findsOneWidget);
+    expect(
+      find.textContaining('Imported the sample broker CSV'),
+      findsOneWidget,
+    );
   });
 }

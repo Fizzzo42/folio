@@ -36,6 +36,7 @@ dependencies:
   cupertino_icons: ^1.0.8
   file_picker: ^8.1.7
   flutter_riverpod: ^2.6.1
+  http: ^1.2.2
   folio_core:
     path: packages/folio_core
   shared_preferences: ^2.5.3
@@ -64,6 +65,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/samples/
+    - assets/ecb/eurofxref.csv
   fonts:
     - family: SourceSans3
       fonts:

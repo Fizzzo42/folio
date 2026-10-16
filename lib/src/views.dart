@@ -16,11 +16,15 @@ class OverviewView extends StatelessWidget {
   Widget build(BuildContext context) {
     final client = session.client;
     final base = client.baseCurrency;
-    final performance = session.seriesFor(base);
+    final performance = session.combined;
     final cash = client.accounts.where((a) => a.currency == base).fold<int>(0, (sum, account) => sum + accountBalance(account));
-    final invested = session.holdings.where((h) => h.security.currency == base).fold<int>(0, (sum, h) => sum + (h.marketValue ?? 0));
-    final dividends = dividendTotals(client).where((d) => d.currency == base).fold<int>(0, (sum, d) => sum + d.net);
-    final irr = session.irrFor(base);
+    final total = session.totalInBase();
+    final dividends = dividendTotals(client).fold<int>(0, (sum, row) {
+      final converted = session.rates.convert(row.net, row.currency, base, DateTime.utc(9999, 12, 31));
+      return sum + (converted ?? (row.currency == base ? row.net : 0));
+    });
+    final irr = session.irrCombined();
+    final realized = session.gains.total(session.gains.fifo, base);
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
@@ -42,21 +46,28 @@ class OverviewView extends StatelessWidget {
           spacing: 12,
           runSpacing: 12,
           children: [
-            MetricCard(label: 'Cash · $base', value: formatAmount(cash), detail: '${client.accounts.where((a) => a.currency == base).length} accounts'),
-            MetricCard(label: 'Holdings · $base', value: formatAmount(invested), detail: 'Marked at the latest quote'),
+            MetricCard(label: 'Cash · $base', value: formatAmount(cash), detail: '${client.accounts.where((a) => a.currency == base).length} accounts in $base'),
+            MetricCard(label: 'Total · $base', value: total == null ? '—' : formatAmount(total), detail: 'Cash and holdings, converted with ECB rates'),
             MetricCard(
               label: 'Time-weighted return',
               value: formatPercent(performance?.ttwror),
-              detail: performance == null ? 'No $base history' : '${formatPercent(performance.ttwrorAnnualized)} annualized',
+              detail: performance == null ? 'No $base history' : '${formatPercent(performance.ttwrorAnnualized)} annualized · vol ${formatPercent(performance.volatility, signed: false)}',
               tone: performance?.ttwror ?? 0,
             ),
             MetricCard(
               label: 'Internal rate of return',
               value: formatPercent(irr),
-              detail: performance == null ? 'Needs a start and end value' : 'Drawdown ${formatPercent(-(performance.maxDrawdown), signed: false)}',
+              detail: performance == null ? 'Needs a start and end value' : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)} · ${performance.maxDrawdownDuration} days',
               tone: irr ?? 0,
             ),
-            MetricCard(label: 'Dividends · $base', value: formatAmount(dividends), detail: 'Net of tax withheld in the booking'),
+            MetricCard(label: 'Dividends · $base', value: formatAmount(dividends), detail: 'Net of tax, converted into $base'),
+            MetricCard(label: 'FIFO realized · $base', value: formatAmount(realized, signed: true), detail: 'Closed lots, security currency $base', tone: realized),
+            MetricCard(
+              label: 'Absolute change',
+              value: performance == null ? '—' : formatAmount(performance.absoluteChange, signed: true),
+              detail: performance == null ? 'No series' : 'Last day ${formatPercent(performance.delta)}',
+              tone: performance?.absoluteChange ?? 0,
+            ),
           ],
         ),
         const SizedBox(height: 16),
@@ -71,6 +82,10 @@ class OverviewView extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     ReturnChart(series: performance),
+                    const SizedBox(height: 12),
+                    Text('Market value', style: Theme.of(context).textTheme.titleSmall),
+                    const SizedBox(height: 8),
+                    ValueChart(series: performance),
                     if (performance.warnings.isNotEmpty) ...[
                       const SizedBox(height: 8),
                       Text(performance.warnings.join(' '), style: Theme.of(context).textTheme.bodySmall),
@@ -128,7 +143,7 @@ class HoldingsView extends StatelessWidget {
     final rows = session.holdings;
     return _Page(
       title: 'Holdings',
-      subtitle: 'Shares are summed across portfolios. Cost is a moving average of purchase amounts in the security currency.',
+      subtitle: 'Shares are summed across portfolios. Cost is a moving average. FIFO realized in ${session.client.baseCurrency} is ${formatAmount(session.gains.total(session.gains.fifo, session.client.baseCurrency), signed: true)}.',
       child: rows.isEmpty
           ? const _Empty(text: 'No shares are currently held.')
           : Column(
@@ -258,9 +273,10 @@ class _SecuritiesViewState extends State<SecuritiesView> {
 }
 
 class StructureView extends StatelessWidget {
-  const StructureView({super.key, required this.session});
+  const StructureView({super.key, required this.session, this.onBookPlans});
 
   final Session session;
+  final VoidCallback? onBookPlans;
 
   @override
   Widget build(BuildContext context) {
@@ -269,6 +285,55 @@ class StructureView extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
         Text('Classifications', style: Theme.of(context).textTheme.headlineMedium),
+        if (session.client.dashboards.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          for (final dashboard in session.client.dashboards)
+            _Panel(
+              title: dashboard.name,
+              subtitle: dashboard.configuration.entries.map((entry) => '${entry.key} ${entry.value}').join(' · '),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final column in dashboard.columns)
+                    for (final widget in column.widgets)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(widget.type == 'HEADING' ? widget.label : '${widget.label} · ${widget.type}', style: Theme.of(context).textTheme.bodyMedium),
+                      ),
+                ],
+              ),
+            ),
+        ],
+        if (session.client.attributeTypes.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _Panel(
+            title: 'Custom attributes',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final type in session.client.attributeTypes)
+                  Text('${type.name} · ${type.target.split('.').last}', style: Theme.of(context).textTheme.bodySmall),
+              ],
+            ),
+          ),
+        ],
+        if (session.client.plans.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _Panel(
+            title: 'Due plan bookings',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final booking in duePlanBookings(session.client).take(12))
+                  Text(
+                    '${formatDate(booking.date)} · ${booking.plan.name ?? 'Plan'} · ${formatAmount(booking.amount)} · ${booking.blocked ?? booking.kind}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                if (onBookPlans != null) Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: onBookPlans, child: const Text('Book due plans'))),
+              ],
+            ),
+          ),
+        ],
         const SizedBox(height: 6),
         Text(
           'Taxonomies assign securities and accounts with a weight. 100% is stored as 10,000, the same scale Portfolio Performance uses.',

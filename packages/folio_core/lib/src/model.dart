@@ -287,9 +287,11 @@ class Security {
     this.latest,
     List<SecurityEvent>? events,
     List<SecurityProperty>? properties,
+    Map<String, String>? attributes,
   })  : prices = prices ?? [],
         events = events ?? [],
-        properties = properties ?? [];
+        properties = properties ?? [],
+        attributes = attributes ?? {};
 
   final String uuid;
   String? name;
@@ -305,6 +307,7 @@ class Security {
   Price? latest;
   final List<SecurityEvent> events;
   final List<SecurityProperty> properties;
+  final Map<String, String> attributes;
 
   String get label {
     final n = name?.trim();
@@ -329,6 +332,7 @@ class Security {
         if (latest != null) 'latest': latest!.toJson(),
         'events': events.map((e) => e.toJson()).toList(),
         'properties': properties.map((p) => p.toJson()).toList(),
+        if (attributes.isNotEmpty) 'attributes': attributes,
       };
 
   factory Security.fromJson(Map<String, Object?> json) => Security(
@@ -346,6 +350,7 @@ class Security {
         latest: json['latest'] is Map<String, Object?> ? Price.fromJson(json['latest']! as Map<String, Object?>) : json['latest'] is Map ? Price.fromJson((json['latest'] as Map).cast()) : null,
         events: _list(json['events'], SecurityEvent.fromJson),
         properties: _list(json['properties'], SecurityProperty.fromJson),
+        attributes: _stringMap(json['attributes']),
       );
 }
 
@@ -480,7 +485,9 @@ class Account {
     this.note,
     this.retired = false,
     List<AccountTransaction>? transactions,
-  }) : transactions = transactions ?? [];
+    Map<String, String>? attributes,
+  })  : transactions = transactions ?? [],
+        attributes = attributes ?? {};
 
   final String uuid;
   String name;
@@ -488,6 +495,7 @@ class Account {
   String? note;
   bool retired;
   final List<AccountTransaction> transactions;
+  final Map<String, String> attributes;
 
   Map<String, Object?> toJson() => {
         'uuid': uuid,
@@ -496,6 +504,7 @@ class Account {
         if (note != null) 'note': note,
         'retired': retired,
         'transactions': transactions.map((t) => t.toJson()).toList(),
+        if (attributes.isNotEmpty) 'attributes': attributes,
       };
 
   factory Account.fromJson(Map<String, Object?> json) => Account(
@@ -505,6 +514,7 @@ class Account {
         note: json['note'] as String?,
         retired: json['retired'] as bool? ?? false,
         transactions: _list(json['transactions'], AccountTransaction.fromJson),
+        attributes: _stringMap(json['attributes']),
       );
 }
 
@@ -516,7 +526,9 @@ class Portfolio {
     this.retired = false,
     this.referenceAccountId,
     List<PortfolioTransaction>? transactions,
-  }) : transactions = transactions ?? [];
+    Map<String, String>? attributes,
+  })  : transactions = transactions ?? [],
+        attributes = attributes ?? {};
 
   final String uuid;
   String name;
@@ -524,6 +536,7 @@ class Portfolio {
   bool retired;
   String? referenceAccountId;
   final List<PortfolioTransaction> transactions;
+  final Map<String, String> attributes;
 
   Map<String, Object?> toJson() => {
         'uuid': uuid,
@@ -532,6 +545,7 @@ class Portfolio {
         'retired': retired,
         if (referenceAccountId != null) 'referenceAccountId': referenceAccountId,
         'transactions': transactions.map((t) => t.toJson()).toList(),
+        if (attributes.isNotEmpty) 'attributes': attributes,
       };
 
   factory Portfolio.fromJson(Map<String, Object?> json) => Portfolio(
@@ -541,6 +555,7 @@ class Portfolio {
         retired: json['retired'] as bool? ?? false,
         referenceAccountId: json['referenceAccountId'] as String?,
         transactions: _list(json['transactions'], PortfolioTransaction.fromJson),
+        attributes: _stringMap(json['attributes']),
       );
 }
 
@@ -667,7 +682,8 @@ class InvestmentPlan {
     this.fees = 0,
     this.taxes = 0,
     this.type,
-  });
+    Map<String, String>? attributes,
+  }) : attributes = attributes ?? {};
 
   final String? name;
   final String? note;
@@ -681,6 +697,7 @@ class InvestmentPlan {
   final int fees;
   final int taxes;
   final String? type;
+  final Map<String, String> attributes;
 
   Map<String, Object?> toJson() => {
         if (name != null) 'name': name,
@@ -695,6 +712,7 @@ class InvestmentPlan {
         'fees': scaledToJson(fees),
         'taxes': scaledToJson(taxes),
         if (type != null) 'type': type,
+        if (attributes.isNotEmpty) 'attributes': attributes,
       };
 
   factory InvestmentPlan.fromJson(Map<String, Object?> json) => InvestmentPlan(
@@ -710,6 +728,7 @@ class InvestmentPlan {
         fees: optionalInt(json['fees']),
         taxes: optionalInt(json['taxes']),
         type: json['type'] as String?,
+        attributes: _stringMap(json['attributes']),
       );
 }
 
@@ -727,6 +746,139 @@ class Bookmark {
       );
 }
 
+class AttributeType {
+  AttributeType({
+    required this.id,
+    required this.name,
+    required this.target,
+    this.columnLabel,
+    this.source,
+    this.type,
+    this.converterClass,
+  });
+
+  final String id;
+  final String name;
+  final String target;
+  final String? columnLabel;
+  final String? source;
+  final String? type;
+  final String? converterClass;
+
+  Map<String, Object?> toJson() => {
+        'id': id,
+        'name': name,
+        'target': target,
+        if (columnLabel != null) 'columnLabel': columnLabel,
+        if (source != null) 'source': source,
+        if (type != null) 'type': type,
+        if (converterClass != null) 'converterClass': converterClass,
+      };
+
+  factory AttributeType.fromJson(Map<String, Object?> json) => AttributeType(
+        id: json['id'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        target: json['target'] as String? ?? '',
+        columnLabel: json['columnLabel'] as String?,
+        source: json['source'] as String?,
+        type: json['type'] as String?,
+        converterClass: json['converterClass'] as String?,
+      );
+}
+
+class DashboardWidgetModel {
+  DashboardWidgetModel({required this.type, required this.label, Map<String, String>? configuration})
+      : configuration = configuration ?? {};
+
+  final String type;
+  final String label;
+  final Map<String, String> configuration;
+
+  Map<String, Object?> toJson() => {
+        'type': type,
+        'label': label,
+        if (configuration.isNotEmpty) 'configuration': configuration,
+      };
+
+  factory DashboardWidgetModel.fromJson(Map<String, Object?> json) => DashboardWidgetModel(
+        type: json['type'] as String? ?? '',
+        label: json['label'] as String? ?? '',
+        configuration: _stringMap(json['configuration']),
+      );
+}
+
+class DashboardColumn {
+  DashboardColumn({this.weight = 1, List<DashboardWidgetModel>? widgets}) : widgets = widgets ?? [];
+
+  final int weight;
+  final List<DashboardWidgetModel> widgets;
+
+  Map<String, Object?> toJson() => {
+        'weight': weight,
+        'widgets': widgets.map((widget) => widget.toJson()).toList(),
+      };
+
+  factory DashboardColumn.fromJson(Map<String, Object?> json) => DashboardColumn(
+        weight: optionalInt(json['weight'], 1),
+        widgets: _list(json['widgets'], DashboardWidgetModel.fromJson),
+      );
+}
+
+class Dashboard {
+  Dashboard({required this.name, Map<String, String>? configuration, List<DashboardColumn>? columns})
+      : configuration = configuration ?? {},
+        columns = columns ?? [];
+
+  final String name;
+  final Map<String, String> configuration;
+  final List<DashboardColumn> columns;
+
+  Map<String, Object?> toJson() => {
+        'name': name,
+        if (configuration.isNotEmpty) 'configuration': configuration,
+        'columns': columns.map((column) => column.toJson()).toList(),
+      };
+
+  factory Dashboard.fromJson(Map<String, Object?> json) => Dashboard(
+        name: json['name'] as String? ?? 'Dashboard',
+        configuration: _stringMap(json['configuration']),
+        columns: _list(json['columns'], DashboardColumn.fromJson),
+      );
+}
+
+class SavedConfiguration {
+  SavedConfiguration({required this.uuid, required this.name, required this.data});
+
+  final String uuid;
+  final String name;
+  final String data;
+
+  Map<String, Object?> toJson() => {'uuid': uuid, 'name': name, 'data': data};
+
+  factory SavedConfiguration.fromJson(Map<String, Object?> json) => SavedConfiguration(
+        uuid: json['uuid'] as String? ?? '',
+        name: json['name'] as String? ?? '',
+        data: json['data'] as String? ?? '',
+      );
+}
+
+class ConfigurationSet {
+  ConfigurationSet({required this.key, List<SavedConfiguration>? configurations}) : configurations = configurations ?? [];
+
+  final String key;
+  final List<SavedConfiguration> configurations;
+
+  Map<String, Object?> toJson() => {
+        'key': key,
+        'configurations': configurations.map((item) => item.toJson()).toList(),
+      };
+
+  factory ConfigurationSet.fromJson(Map<String, Object?> json) => ConfigurationSet(
+        key: json['key'] as String? ?? '',
+        configurations: _list(json['configurations'], SavedConfiguration.fromJson),
+      );
+}
+
 class Client {
   Client({
     this.version = 70,
@@ -739,6 +891,9 @@ class Client {
     List<InvestmentPlan>? plans,
     List<Bookmark>? bookmarks,
     Map<String, String>? properties,
+    List<Dashboard>? dashboards,
+    List<AttributeType>? attributeTypes,
+    List<ConfigurationSet>? configurationSets,
   })  : securities = securities ?? [],
         accounts = accounts ?? [],
         portfolios = portfolios ?? [],
@@ -746,7 +901,10 @@ class Client {
         taxonomies = taxonomies ?? [],
         plans = plans ?? [],
         bookmarks = bookmarks ?? [],
-        properties = properties ?? {};
+        properties = properties ?? {},
+        dashboards = dashboards ?? [],
+        attributeTypes = attributeTypes ?? [],
+        configurationSets = configurationSets ?? [];
 
   /// File-format version as stored by Portfolio Performance. Current upstream is 70.
   int version;
@@ -759,6 +917,9 @@ class Client {
   final List<InvestmentPlan> plans;
   final List<Bookmark> bookmarks;
   final Map<String, String> properties;
+  final List<Dashboard> dashboards;
+  final List<AttributeType> attributeTypes;
+  final List<ConfigurationSet> configurationSets;
 
   Security? security(String? id) {
     if (id == null) return null;
@@ -795,6 +956,9 @@ class Client {
         'plans': plans.map((p) => p.toJson()).toList(),
         'bookmarks': bookmarks.map((b) => b.toJson()).toList(),
         'properties': properties,
+        'dashboards': dashboards.map((d) => d.toJson()).toList(),
+        'attributeTypes': attributeTypes.map((a) => a.toJson()).toList(),
+        'configurationSets': configurationSets.map((c) => c.toJson()).toList(),
       };
 
   factory Client.fromJson(Map<String, Object?> json) => Client(
@@ -807,13 +971,21 @@ class Client {
         taxonomies: _list(json['taxonomies'], Taxonomy.fromJson),
         plans: _list(json['plans'], InvestmentPlan.fromJson),
         bookmarks: _list(json['bookmarks'], Bookmark.fromJson),
-        properties: (json['properties'] as Map?)?.map((k, v) => MapEntry(k.toString(), v.toString())) ?? {},
+        properties: _stringMap(json['properties']),
+        dashboards: _list(json['dashboards'], Dashboard.fromJson),
+        attributeTypes: _list(json['attributeTypes'], AttributeType.fromJson),
+        configurationSets: _list(json['configurationSets'], ConfigurationSet.fromJson),
       );
 }
 
 List<T> _list<T>(Object? raw, T Function(Map<String, Object?>) decode) {
   if (raw is! List) return [];
   return raw.map((e) => decode(_map(e))).toList();
+}
+
+Map<String, String> _stringMap(Object? raw) {
+  if (raw is! Map) return {};
+  return raw.map((key, value) => MapEntry(key.toString(), value.toString()));
 }
 
 Map<String, Object?> _map(Object? raw) {

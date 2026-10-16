@@ -1,8 +1,13 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:folio_core/folio_core.dart';
+import 'package:http/http.dart' as http;
 
+import 'feeds.dart';
 import 'record.dart';
 import 'state.dart';
 import 'views.dart';
@@ -16,6 +21,7 @@ class FolioShell extends ConsumerStatefulWidget {
 
 class _FolioShellState extends ConsumerState<FolioShell> {
   String _section = 'overview';
+  bool _busy = false;
 
   static const _sections = [
     ('overview', 'Overview', Icons.insights_outlined),
@@ -32,21 +38,47 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     final wide = MediaQuery.sizeOf(context).width >= 980;
     return Scaffold(
       body: async.when(
-        loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => _Failure(message: error.toString(), onRetry: () => ref.invalidate(sessionProvider)),
+        loading: () => const Center(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(),
+              SizedBox(height: 16),
+              Text('Loading the ledger and exchange rates'),
+            ],
+          ),
+        ),
+        error: (error, _) => _Failure(
+          message: error.toString(),
+          onRetry: () => ref.invalidate(sessionProvider),
+        ),
         data: (session) {
           final body = switch (_section) {
             'holdings' => HoldingsView(session: session),
             'activity' => ActivityView(session: session),
             'accounts' => AccountsView(session: session),
             'securities' => SecuritiesView(session: session),
-            'structure' => StructureView(session: session),
-            _ => OverviewView(session: session, onOpen: (section) => setState(() => _section = section)),
+            'structure' => StructureView(
+              session: session,
+              onBookPlans: _bookPlans,
+            ),
+            _ => OverviewView(
+              session: session,
+              onOpen: (section) => setState(() => _section = section),
+            ),
           };
           if (!wide) {
             return Column(
               children: [
-                _TopBar(session: session, onOpen: _openFile, onRecord: () => showRecordSheet(context, ref), onSample: _openSample),
+                _TopBar(
+                  session: session,
+                  busy: _busy,
+                  onOpen: _openFile,
+                  onRecord: () => showRecordSheet(context, ref),
+                  onSample: _openSample,
+                  onCsvSample: _importSampleCsv,
+                  onAction: _more,
+                ),
                 Padding(
                   padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                   child: Wrap(
@@ -71,21 +103,41 @@ class _FolioShellState extends ConsumerState<FolioShell> {
             children: [
               NavigationRail(
                 extended: MediaQuery.sizeOf(context).width >= 1180,
-                selectedIndex: _sections.indexWhere((item) => item.$1 == _section),
-                onDestinationSelected: (index) => setState(() => _section = _sections[index].$1),
+                selectedIndex: _sections.indexWhere(
+                  (item) => item.$1 == _section,
+                ),
+                onDestinationSelected: (index) =>
+                    setState(() => _section = _sections[index].$1),
                 leading: Padding(
                   padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
-                  child: Text('Folio', style: Theme.of(context).textTheme.headlineSmall?.copyWith(color: const Color(0xFFF3E6C8))),
+                  child: Text(
+                    'Folio',
+                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                      color: const Color(0xFFF3E6C8),
+                    ),
+                  ),
                 ),
                 destinations: [
-                  for (final item in _sections) NavigationRailDestination(icon: Icon(item.$3), label: Text(item.$2)),
+                  for (final item in _sections)
+                    NavigationRailDestination(
+                      icon: Icon(item.$3),
+                      label: Text(item.$2),
+                    ),
                 ],
               ),
               const VerticalDivider(width: 1),
               Expanded(
                 child: Column(
                   children: [
-                    _TopBar(session: session, onOpen: _openFile, onRecord: () => showRecordSheet(context, ref), onSample: _openSample),
+                    _TopBar(
+                      session: session,
+                      busy: _busy,
+                      onOpen: _openFile,
+                      onRecord: () => showRecordSheet(context, ref),
+                      onSample: _openSample,
+                      onCsvSample: _importSampleCsv,
+                      onAction: _more,
+                    ),
                     Expanded(child: body),
                   ],
                 ),
@@ -99,7 +151,11 @@ class _FolioShellState extends ConsumerState<FolioShell> {
 
   Future<void> _openFile() async {
     try {
-      final picked = await FilePicker.platform.pickFiles(withData: true, type: FileType.custom, allowedExtensions: ['xml', 'portfolio', 'zip']);
+      final picked = await FilePicker.platform.pickFiles(
+        withData: true,
+        type: FileType.custom,
+        allowedExtensions: ['xml', 'portfolio', 'zip'],
+      );
       if (picked == null || picked.files.isEmpty) return;
       final file = picked.files.single;
       final bytes = file.bytes;
@@ -107,7 +163,9 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         _toast('That file could not be read.');
         return;
       }
-      await ref.read(sessionProvider.notifier).openBytes(bytes, label: file.name);
+      await ref
+          .read(sessionProvider.notifier)
+          .openBytes(bytes, label: file.name);
     } on PortfolioFormatException catch (error) {
       _toast(error.message);
     } catch (error) {
@@ -119,61 +177,333 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     return ref.read(sessionProvider.notifier).openAsset(asset, label);
   }
 
+  Future<void> _more(String action) async {
+    switch (action) {
+      case 'csv':
+        await _importCsv();
+      case 'xml':
+        await _exportXml();
+      case 'protobuf':
+        await _exportProtobuf();
+      case 'quotes':
+        await _refreshQuotes();
+      case 'rates':
+        await _updateRates();
+      case 'plans':
+        await _bookPlans();
+    }
+  }
+
+  Future<void> _importSampleCsv() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final error = await ref
+          .read(sessionProvider.notifier)
+          .importCsvAsset('assets/samples/broker.csv');
+      _toast(error ?? 'Imported the sample broker CSV into this ledger.');
+    } catch (error) {
+      _toast('Could not import the sample CSV. $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _importCsv() async {
+    if (_busy) return;
+    try {
+      final picked = await FilePicker.platform.pickFiles(
+        withData: true,
+        type: FileType.custom,
+        allowedExtensions: ['csv', 'txt'],
+      );
+      if (picked == null || picked.files.isEmpty) return;
+      final bytes = picked.files.single.bytes;
+      if (bytes == null) {
+        _toast('That CSV could not be read.');
+        return;
+      }
+      setState(() => _busy = true);
+      final error = await ref
+          .read(sessionProvider.notifier)
+          .importCsvText(utf8.decode(bytes, allowMalformed: true));
+      _toast(error ?? 'Imported ${picked.files.single.name}.');
+    } on CsvImportException catch (error) {
+      _toast(error.message);
+    } catch (error) {
+      _toast('Could not import the CSV. $error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _exportXml() async {
+    final session = ref.read(sessionProvider).value;
+    if (session == null) return;
+    final xml = exportPortfolioXml(session.client);
+    await _save('folio.xml', Uint8List.fromList(utf8.encode(xml)), ['xml']);
+  }
+
+  Future<void> _exportProtobuf() async {
+    final session = ref.read(sessionProvider).value;
+    if (session == null) return;
+    await _save('folio.portfolio', exportPortfolioZip(session.client), [
+      'portfolio',
+    ]);
+  }
+
+  Future<void> _save(
+    String fileName,
+    Uint8List bytes,
+    List<String> extensions,
+  ) async {
+    try {
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: 'Export $fileName',
+        fileName: fileName,
+        type: FileType.custom,
+        allowedExtensions: extensions,
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      _toast(path == null ? 'Export cancelled.' : 'Saved $path');
+    } catch (error) {
+      _toast('Could not export the file. $error');
+    }
+  }
+
+  Future<void> _refreshQuotes() async {
+    final session = ref.read(sessionProvider).value;
+    if (session == null || _busy) return;
+    setState(() => _busy = true);
+    _toast('Refreshing quotes from Yahoo, then Stooq.');
+    final httpClient = http.Client();
+    final updates = <Security, QuoteFetch>{};
+    var missed = 0;
+    try {
+      for (final security in session.client.securities) {
+        if (yahooSymbols(security).isEmpty && stooqSymbols(security).isEmpty) {
+          missed++;
+          continue;
+        }
+        final fetched = await fetchQuotes(httpClient, security);
+        if (fetched == null) {
+          missed++;
+        } else {
+          updates[security] = fetched;
+        }
+      }
+    } finally {
+      httpClient.close();
+    }
+    if (!mounted) return;
+    if (updates.isEmpty) {
+      setState(() => _busy = false);
+      _toast(
+        'No quotes came back. $missed securities were skipped. These sources often refuse datacenter networks.',
+      );
+      return;
+    }
+    final error = await ref.read(sessionProvider.notifier).mutate((client) {
+      for (final entry in updates.entries) {
+        applyQuotes(entry.key, entry.value.prices, feed: entry.value.feed);
+      }
+    });
+    if (mounted) setState(() => _busy = false);
+    _toast(
+      error ??
+          'Updated ${updates.length} securities. $missed had no new quote.',
+    );
+  }
+
+  Future<void> _updateRates() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final httpClient = http.Client();
+    try {
+      final daily = await fetchEcbDaily(httpClient);
+      final current =
+          ref.read(sessionProvider).value?.rates ?? ExchangeRates.empty();
+      await ref
+          .read(sessionProvider.notifier)
+          .replaceRates(current.merge(daily));
+      _toast('Merged the latest ECB reference rates.');
+    } catch (error) {
+      _toast('Exchange rates were not updated. $error');
+    } finally {
+      httpClient.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _bookPlans() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final error = await ref.read(sessionProvider.notifier).mutate((client) {
+        final due = duePlanBookings(
+          client,
+        ).where((booking) => booking.blocked == null).toList();
+        if (due.isEmpty) {
+          throw LedgerException(
+            'No plan bookings are ready. A purchase needs a quote on the booking date.',
+          );
+        }
+        for (final booking in due) {
+          bookPlan(client, booking);
+        }
+      });
+      _toast(error ?? 'Booked the due investment plans.');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   void _toast(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
   }
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.session, required this.onOpen, required this.onRecord, required this.onSample});
+  const _TopBar({
+    required this.session,
+    required this.busy,
+    required this.onOpen,
+    required this.onRecord,
+    required this.onSample,
+    required this.onCsvSample,
+    required this.onAction,
+  });
 
   final Session session;
+  final bool busy;
   final VoidCallback onOpen;
   final VoidCallback onRecord;
   final void Function(String asset, String label) onSample;
+  final VoidCallback onCsvSample;
+  final void Function(String action) onAction;
 
   @override
   Widget build(BuildContext context) {
     return Material(
       color: Theme.of(context).colorScheme.surface,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                session.sample ? '${session.label} · not your data' : session.label,
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-            PopupMenuButton<String>(
-              tooltip: 'Samples',
-              onSelected: (value) {
-                const samples = {
-                  'performance': ('assets/samples/client_performance_snapshot.xml', 'Sample · performance snapshot'),
-                  'basf': ('assets/samples/account_performance_tax_refund.xml', 'Sample · BASF cash account'),
-                  'taxonomy': ('assets/samples/classification_test_case.xml', 'Sample · taxonomy cases'),
-                  'dividend': ('assets/samples/client69.xml', 'Sample · dividend ex-date'),
-                  'protobuf': ('assets/samples/client69.binary.portfolio', 'Sample · protobuf dividend'),
-                };
-                final sample = samples[value];
-                if (sample != null) onSample(sample.$1, sample.$2);
-              },
-              itemBuilder: (context) => const [
-                PopupMenuItem(value: 'performance', child: Text('Performance snapshot')),
-                PopupMenuItem(value: 'basf', child: Text('BASF cash account')),
-                PopupMenuItem(value: 'taxonomy', child: Text('Taxonomy cases')),
-                PopupMenuItem(value: 'dividend', child: Text('Dividend ex-date XML')),
-                PopupMenuItem(value: 'protobuf', child: Text('Protobuf dividend')),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    session.sample
+                        ? '${session.label} · not your data'
+                        : session.label,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'Samples',
+                  onSelected: (value) {
+                    if (value == 'csv') {
+                      onCsvSample();
+                      return;
+                    }
+                    const samples = {
+                      'performance': (
+                        'assets/samples/client_performance_snapshot.xml',
+                        'Sample · performance snapshot',
+                      ),
+                      'basf': (
+                        'assets/samples/account_performance_tax_refund.xml',
+                        'Sample · BASF cash account',
+                      ),
+                      'taxonomy': (
+                        'assets/samples/classification_test_case.xml',
+                        'Sample · taxonomy cases',
+                      ),
+                      'dividend': (
+                        'assets/samples/client69.xml',
+                        'Sample · dividend ex-date',
+                      ),
+                      'protobuf': (
+                        'assets/samples/client69.binary.portfolio',
+                        'Sample · protobuf dividend',
+                      ),
+                    };
+                    final sample = samples[value];
+                    if (sample != null) onSample(sample.$1, sample.$2);
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'performance',
+                      child: Text('Performance snapshot'),
+                    ),
+                    PopupMenuItem(
+                      value: 'basf',
+                      child: Text('BASF cash account'),
+                    ),
+                    PopupMenuItem(
+                      value: 'taxonomy',
+                      child: Text('Taxonomy cases'),
+                    ),
+                    PopupMenuItem(
+                      value: 'dividend',
+                      child: Text('Dividend ex-date XML'),
+                    ),
+                    PopupMenuItem(
+                      value: 'protobuf',
+                      child: Text('Protobuf dividend'),
+                    ),
+                    PopupMenuItem(value: 'csv', child: Text('Broker CSV')),
+                  ],
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 8),
+                    child: Text('Samples'),
+                  ),
+                ),
+                PopupMenuButton<String>(
+                  tooltip: 'More',
+                  onSelected: onAction,
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'csv', child: Text('Import CSV')),
+                    PopupMenuItem(value: 'xml', child: Text('Export XML')),
+                    PopupMenuItem(
+                      value: 'protobuf',
+                      child: Text('Export protobuf'),
+                    ),
+                    PopupMenuItem(
+                      value: 'quotes',
+                      child: Text('Refresh quotes'),
+                    ),
+                    PopupMenuItem(
+                      value: 'rates',
+                      child: Text('Update exchange rates'),
+                    ),
+                    PopupMenuItem(
+                      value: 'plans',
+                      child: Text('Book due plans'),
+                    ),
+                  ],
+                  icon: const Icon(Icons.more_vert),
+                ),
+                TextButton(
+                  onPressed: busy ? null : onOpen,
+                  child: const Text('Open'),
+                ),
+                const SizedBox(width: 8),
+                FilledButton(
+                  onPressed: busy ? null : onRecord,
+                  child: const Text('Record'),
+                ),
               ],
-              child: const Padding(padding: EdgeInsets.symmetric(horizontal: 8), child: Text('Samples')),
             ),
-            TextButton(onPressed: onOpen, child: const Text('Open')),
-            const SizedBox(width: 8),
-            FilledButton(onPressed: onRecord, child: const Text('Record')),
-          ],
-        ),
+          ),
+          if (busy) const LinearProgressIndicator(minHeight: 2),
+        ],
       ),
     );
   }
@@ -195,7 +525,11 @@ class _Failure extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('The portfolio could not be opened', style: Theme.of(context).textTheme.headlineSmall, textAlign: TextAlign.center),
+              Text(
+                'The portfolio could not be opened',
+                style: Theme.of(context).textTheme.headlineSmall,
+                textAlign: TextAlign.center,
+              ),
               const SizedBox(height: 8),
               Text(message, textAlign: TextAlign.center),
               const SizedBox(height: 16),

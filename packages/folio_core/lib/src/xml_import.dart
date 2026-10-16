@@ -79,18 +79,42 @@ class XmlPortfolioImporter {
         }
       }
     }
-    _noteSkipped(root, 'dashboards', 'Dashboards');
-    _noteSkipped(settings, 'attributeTypes', 'Custom attributes');
+    final dashboards = _child(root, 'dashboards');
+    if (dashboards != null) {
+      for (final element in _named(dashboards, 'dashboard')) {
+        client.dashboards.add(_dashboard(element));
+      }
+    }
+    if (settings != null) {
+      final types = _child(settings, 'attributeTypes');
+      if (types != null) {
+        for (final element in _named(types, 'attribute-type')) {
+          client.attributeTypes.add(_attributeType(element));
+        }
+      }
+      final sets = _child(settings, 'configurationSets');
+      if (sets != null) {
+        for (final entry in _named(sets, 'entry')) {
+          final strings = _named(entry, 'string');
+          final configSet = _child(entry, 'config-set');
+          if (strings.isEmpty || configSet == null) continue;
+          final configurations = <SavedConfiguration>[];
+          final wrapper = _child(configSet, 'configurations');
+          if (wrapper != null) {
+            for (final config in _named(wrapper, 'config')) {
+              configurations.add(SavedConfiguration(
+                uuid: _text(config, 'uuid') ?? '',
+                name: _text(config, 'name') ?? '',
+                data: _text(config, 'data') ?? '',
+              ));
+            }
+          }
+          client.configurationSets.add(ConfigurationSet(key: strings.first.innerText, configurations: configurations));
+        }
+      }
+    }
     _upgrade(client);
     return client;
-  }
-
-  void _noteSkipped(XmlElement? parent, String name, String label) {
-    if (parent == null) return;
-    final element = _child(parent, name);
-    if (element != null && element.childElements.isNotEmpty) {
-      warnings.add('$label were left out of this import.');
-    }
   }
 
   void _upgrade(Client client) {
@@ -157,7 +181,71 @@ class XmlPortfolioImporter {
       if (type == null || name == null) continue;
       security.properties.add(SecurityProperty(type: type, name: name, value: property.innerText));
     }
+    security.attributes.addAll(_attributeMap(resolved));
     return security;
+  }
+
+  Map<String, String> _attributeMap(XmlElement element) {
+    final values = <String, String>{};
+    final attributes = _child(element, 'attributes');
+    final map = attributes == null ? null : _child(attributes, 'map');
+    if (map == null) return values;
+    for (final entry in _named(map, 'entry')) {
+      final children = entry.childElements.toList();
+      if (children.length < 2) continue;
+      values[children.first.innerText.trim()] = children[1].innerText.trim();
+    }
+    return values;
+  }
+
+  Dashboard _dashboard(XmlElement element) {
+    final configuration = <String, String>{};
+    final config = _child(element, 'configuration');
+    if (config != null) {
+      for (final entry in _named(config, 'entry')) {
+        final strings = _named(entry, 'string');
+        if (strings.length >= 2) configuration[strings[0].innerText] = strings[1].innerText;
+      }
+    }
+    final columns = <DashboardColumn>[];
+    final wrapper = _child(element, 'columns');
+    if (wrapper != null) {
+      for (final column in _named(wrapper, 'column')) {
+        final widgets = <DashboardWidgetModel>[];
+        final list = _child(column, 'widgets');
+        if (list != null) {
+          for (final widget in _named(list, 'widget')) {
+            final widgetConfig = <String, String>{};
+            final inner = _child(widget, 'configuration');
+            if (inner != null) {
+              for (final entry in _named(inner, 'entry')) {
+                final strings = _named(entry, 'string');
+                if (strings.length >= 2) widgetConfig[strings[0].innerText] = strings[1].innerText;
+              }
+            }
+            widgets.add(DashboardWidgetModel(
+              type: widget.getAttribute('type') ?? '',
+              label: _text(widget, 'label') ?? '',
+              configuration: widgetConfig,
+            ));
+          }
+        }
+        columns.add(DashboardColumn(weight: _int(column, 'weight') ?? 1, widgets: widgets));
+      }
+    }
+    return Dashboard(name: element.getAttribute('name') ?? 'Dashboard', configuration: configuration, columns: columns);
+  }
+
+  AttributeType _attributeType(XmlElement element) {
+    return AttributeType(
+      id: _text(element, 'id') ?? '',
+      name: _text(element, 'name') ?? '',
+      columnLabel: _text(element, 'columnLabel'),
+      source: _text(element, 'source'),
+      target: _text(element, 'target') ?? '',
+      type: _text(element, 'type'),
+      converterClass: _text(element, 'converterClass'),
+    );
   }
 
   Price _buildPrice(XmlElement element, {bool full = false}) {
@@ -190,6 +278,7 @@ class XmlPortfolioImporter {
       retired: _bool(resolved, 'isRetired'),
     );
     _memo[resolved] = account;
+    account.attributes.addAll(_attributeMap(resolved));
     final transactions = _child(resolved, 'transactions');
     if (transactions != null) {
       for (final child in _named(transactions, 'account-transaction')) {
@@ -234,6 +323,7 @@ class XmlPortfolioImporter {
       retired: _bool(resolved, 'isRetired'),
     );
     _memo[resolved] = portfolio;
+    portfolio.attributes.addAll(_attributeMap(resolved));
     final reference = _child(resolved, 'referenceAccount');
     if (reference != null) {
       portfolio.referenceAccountId = buildAccount(reference).uuid;

@@ -240,3 +240,99 @@ class _QuotePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _QuotePainter oldDelegate) => oldDelegate.prices != prices || oldDelegate.line != line;
 }
+
+class ValueChart extends StatelessWidget {
+  const ValueChart({super.key, required this.series});
+
+  final PerformanceSeries series;
+
+  @override
+  Widget build(BuildContext context) {
+    if (series.points.length < 2) return const SizedBox.shrink();
+    return SizedBox(
+      height: 180,
+      child: CustomPaint(
+        painter: _ValuePainter(
+          series: series,
+          line: Theme.of(context).colorScheme.secondary,
+          fill: Theme.of(context).colorScheme.secondary.withValues(alpha: 0.16),
+          grid: Theme.of(context).dividerColor,
+          label: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
+        ),
+        child: const SizedBox.expand(),
+      ),
+    );
+  }
+}
+
+class _ValuePainter extends CustomPainter {
+  _ValuePainter({required this.series, required this.line, required this.fill, required this.grid, required this.label});
+
+  final PerformanceSeries series;
+  final Color line;
+  final Color fill;
+  final Color grid;
+  final Color label;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    const left = 72.0;
+    const bottom = 28.0;
+    final plot = Rect.fromLTWH(left, 8, size.width - left - 8, size.height - bottom - 8);
+    final step = series.points.length <= 360 ? 1 : (series.points.length / 360).ceil();
+    final sampled = <PerformancePoint>[];
+    for (var i = 0; i < series.points.length; i += step) {
+      sampled.add(series.points[i]);
+    }
+    if (sampled.last != series.points.last) sampled.add(series.points.last);
+    final values = sampled.map((point) => point.value.toDouble()).toList();
+    var minY = values.reduce((a, b) => a < b ? a : b);
+    var maxY = values.reduce((a, b) => a > b ? a : b);
+    if (minY == maxY) {
+      minY -= 1;
+      maxY += 1;
+    }
+    final pad = (maxY - minY) * 0.08;
+    minY -= pad;
+    maxY += pad;
+    double yOf(double value) => plot.bottom - ((value - minY) / (maxY - minY)) * plot.height;
+    double xOf(int index) => plot.left + plot.width * index / (values.length - 1);
+    final gridPaint = Paint()
+      ..color = grid
+      ..strokeWidth = 1;
+    final text = TextPainter(textDirection: TextDirection.ltr);
+    for (final tick in [minY, maxY]) {
+      final y = yOf(tick);
+      canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
+      text.text = TextSpan(text: formatAmount(tick.round()), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+      text.layout(maxWidth: left - 4);
+      text.paint(canvas, Offset(0, y - text.height / 2));
+    }
+    final path = Path();
+    for (var i = 0; i < values.length; i++) {
+      final point = Offset(xOf(i), yOf(values[i]));
+      if (i == 0) {
+        path.moveTo(point.dx, point.dy);
+      } else {
+        path.lineTo(point.dx, point.dy);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = line
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.2
+        ..strokeJoin = StrokeJoin.round,
+    );
+    text.text = TextSpan(text: formatDate(sampled.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.layout();
+    text.paint(canvas, Offset(plot.left, plot.bottom + 6));
+    text.text = TextSpan(text: formatDate(sampled.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.layout();
+    text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
+  }
+
+  @override
+  bool shouldRepaint(covariant _ValuePainter oldDelegate) => oldDelegate.series != series;
+}
