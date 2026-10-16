@@ -1,0 +1,14 @@
+<client>
+  <version>70</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities/>
+  <accounts>
+    <account>
+      <uuid>11111111-1111-1111-1111-111111111111</uuid>
+      <name>Locked cash</name>
+      <currencyCode>EUR</currencyCode>
+      <transactions/>
+    </account>
+  </accounts>
+  <portfolios/>
+</client>

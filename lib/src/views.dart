@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:folio_core/folio_core.dart';
 
 import 'chart.dart';
+import 'dashboard.dart';
 import 'format.dart';
 import 'state.dart';
 import 'theme.dart';
@@ -17,10 +18,17 @@ class OverviewView extends StatelessWidget {
     final client = session.client;
     final base = client.baseCurrency;
     final performance = session.combined;
-    final cash = client.accounts.where((a) => a.currency == base).fold<int>(0, (sum, account) => sum + accountBalance(account));
+    final cash = client.accounts
+        .where((a) => a.currency == base)
+        .fold<int>(0, (sum, account) => sum + accountBalance(account));
     final total = session.totalInBase();
     final dividends = dividendTotals(client).fold<int>(0, (sum, row) {
-      final converted = session.rates.convert(row.net, row.currency, base, DateTime.utc(9999, 12, 31));
+      final converted = session.rates.convert(
+        row.net,
+        row.currency,
+        base,
+        DateTime.utc(9999, 12, 31),
+      );
       return sum + (converted ?? (row.currency == base ? row.net : 0));
     });
     final irr = session.irrCombined();
@@ -29,46 +37,95 @@ class OverviewView extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
-        Text(session.sample ? 'A worked example' : 'Your ledger', style: Theme.of(context).textTheme.bodyMedium),
+        Text(
+          session.sample ? 'A worked example' : 'Your ledger',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
         const SizedBox(height: 4),
         Text(session.label, style: Theme.of(context).textTheme.headlineMedium),
         const SizedBox(height: 6),
         Text(
           'File version ${client.version} · base currency $base · ${client.securities.length} securities · ${client.accounts.length} accounts',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7)),
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: Theme.of(
+              context,
+            ).colorScheme.onSurface.withValues(alpha: 0.7),
+          ),
         ),
         if (session.warnings.isNotEmpty) ...[
           const SizedBox(height: 16),
           for (final warning in session.warnings) _Note(text: warning),
         ],
         const SizedBox(height: 20),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            MetricCard(label: 'Cash · $base', value: formatAmount(cash), detail: '${client.accounts.where((a) => a.currency == base).length} accounts in $base'),
-            MetricCard(label: 'Total · $base', value: total == null ? '—' : formatAmount(total), detail: 'Cash and holdings, converted with ECB rates'),
-            MetricCard(
-              label: 'Time-weighted return',
-              value: formatPercent(performance?.ttwror),
-              detail: performance == null ? 'No $base history' : '${formatPercent(performance.ttwrorAnnualized)} annualized · vol ${formatPercent(performance.volatility, signed: false)}',
-              tone: performance?.ttwror ?? 0,
-            ),
-            MetricCard(
-              label: 'Internal rate of return',
-              value: formatPercent(irr),
-              detail: performance == null ? 'Needs a start and end value' : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)} · ${performance.maxDrawdownDuration} days',
-              tone: irr ?? 0,
-            ),
-            MetricCard(label: 'Dividends · $base', value: formatAmount(dividends), detail: 'Net of tax, converted into $base'),
-            MetricCard(label: 'FIFO realized · $base', value: formatAmount(realized, signed: true), detail: 'Closed lots, security currency $base', tone: realized),
-            MetricCard(
-              label: 'Absolute change',
-              value: performance == null ? '—' : formatAmount(performance.absoluteChange, signed: true),
-              detail: performance == null ? 'No series' : 'Last day ${formatPercent(performance.delta)}',
-              tone: performance?.absoluteChange ?? 0,
-            ),
-          ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final columns = constraints.maxWidth < 520
+                ? 1
+                : (constraints.maxWidth < 900 ? 2 : 3);
+            final cardWidth =
+                (constraints.maxWidth - 12 * (columns - 1)) / columns;
+            return Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              children: [
+                MetricCard(
+                  width: cardWidth,
+                  label: 'Cash · $base',
+                  value: formatAmount(cash),
+                  detail:
+                      '${client.accounts.where((a) => a.currency == base).length} accounts in $base',
+                ),
+                MetricCard(
+                  width: cardWidth,
+                  label: 'Total · $base',
+                  value: total == null ? '—' : formatAmount(total),
+                  detail: 'Cash and holdings, converted with ECB rates',
+                ),
+                MetricCard(
+                  width: cardWidth,
+                  label: 'Time-weighted return',
+                  value: formatPercent(performance?.ttwror),
+                  detail: performance == null
+                      ? 'No $base history'
+                      : '${formatPercent(performance.ttwrorAnnualized)} annualized · vol ${formatPercent(performance.volatility, signed: false)}',
+                  tone: performance?.ttwror ?? 0,
+                ),
+                MetricCard(
+                  width: cardWidth,
+                  label: 'Internal rate of return',
+                  value: formatPercent(irr),
+                  detail: performance == null
+                      ? 'Needs a start and end value'
+                      : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)} · ${performance.maxDrawdownDuration} days',
+                  tone: irr ?? 0,
+                ),
+                MetricCard(
+                  width: cardWidth,
+                  label: 'Dividends · $base',
+                  value: formatAmount(dividends),
+                  detail: 'Net of tax, converted into $base',
+                ),
+                MetricCard(
+                  width: cardWidth,
+                  label: 'FIFO realized · $base',
+                  value: formatAmount(realized, signed: true),
+                  detail: 'Closed lots in $base. A sale’s tax stays on that lot.',
+                  tone: realized,
+                ),
+                MetricCard(
+                  width: cardWidth,
+                  label: 'Absolute change',
+                  value: performance == null
+                      ? '—'
+                      : formatAmount(performance.absoluteChange, signed: true),
+                  detail: performance == null
+                      ? 'No series'
+                      : 'Last day ${formatPercent(performance.delta)}',
+                  tone: performance?.absoluteChange ?? 0,
+                ),
+              ],
+            );
+          },
         ),
         const SizedBox(height: 16),
         _Panel(
@@ -77,18 +134,28 @@ class OverviewView extends StatelessWidget {
               ? 'Portfolio Performance links each day as (value + money out) / (previous value + money in) − 1.'
               : '${formatDate(performance.points.first.date)} to ${formatDate(performance.points.last.date)}. Deposits and deliveries are external flows. Buys, dividends, and fees stay inside the portfolio.',
           child: performance == null || performance.points.length < 2
-              ? Text(performance == null || performance.warnings.isEmpty ? 'Nothing in this currency yet.' : performance.warnings.join(' '))
+              ? Text(
+                  performance == null || performance.warnings.isEmpty
+                      ? 'Nothing in this currency yet.'
+                      : performance.warnings.join(' '),
+                )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     ReturnChart(series: performance),
                     const SizedBox(height: 12),
-                    Text('Market value', style: Theme.of(context).textTheme.titleSmall),
+                    Text(
+                      'Market value',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
                     const SizedBox(height: 8),
                     ValueChart(series: performance),
                     if (performance.warnings.isNotEmpty) ...[
                       const SizedBox(height: 8),
-                      Text(performance.warnings.join(' '), style: Theme.of(context).textTheme.bodySmall),
+                      Text(
+                        performance.warnings.join(' '),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
                     ],
                   ],
                 ),
@@ -99,11 +166,14 @@ class OverviewView extends StatelessWidget {
             spacing: 12,
             runSpacing: 12,
             children: [
-              for (final series in session.series.where((s) => s.currency != base))
+              for (final series in session.series.where(
+                (s) => s.currency != base,
+              ))
                 MetricCard(
                   label: 'Time-weighted return · ${series.currency}',
                   value: formatPercent(series.ttwror),
-                  detail: 'Ending value ${formatAmount(series.points.last.value, currency: series.currency)}',
+                  detail:
+                      'Ending value ${formatAmount(series.points.last.value, currency: series.currency)}',
                   tone: series.ttwror,
                 ),
             ],
@@ -113,10 +183,18 @@ class OverviewView extends StatelessWidget {
         LayoutBuilder(
           builder: (context, constraints) {
             final stacked = constraints.maxWidth < 860;
-            final holdings = _HoldingsPreview(session: session, onOpen: () => onOpen('holdings'));
-            final activity = _ActivityPreview(session: session, onOpen: () => onOpen('activity'));
+            final holdings = _HoldingsPreview(
+              session: session,
+              onOpen: () => onOpen('holdings'),
+            );
+            final activity = _ActivityPreview(
+              session: session,
+              onOpen: () => onOpen('activity'),
+            );
             if (stacked) {
-              return Column(children: [holdings, const SizedBox(height: 12), activity]);
+              return Column(
+                children: [holdings, const SizedBox(height: 12), activity],
+              );
             }
             return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -143,7 +221,8 @@ class HoldingsView extends StatelessWidget {
     final rows = session.holdings;
     return _Page(
       title: 'Holdings',
-      subtitle: 'Shares are summed across portfolios. Cost is a moving average. FIFO realized in ${session.client.baseCurrency} is ${formatAmount(session.gains.total(session.gains.fifo, session.client.baseCurrency), signed: true)}.',
+      subtitle:
+          'Shares are summed across portfolios. Cost is a moving average. FIFO realized in ${session.client.baseCurrency} is ${formatAmount(session.gains.total(session.gains.fifo, session.client.baseCurrency), signed: true)}.',
       child: rows.isEmpty
           ? const _Empty(text: 'No shares are currently held.')
           : Column(
@@ -174,7 +253,8 @@ class _ActivityViewState extends State<ActivityView> {
   Widget build(BuildContext context) {
     final rows = widget.session.activity.where((row) {
       return switch (_filter) {
-        'Trades' => row.kind == ActivityKind.trade || row.kind == ActivityKind.delivery,
+        'Trades' =>
+          row.kind == ActivityKind.trade || row.kind == ActivityKind.delivery,
         'Cash' => row.kind == ActivityKind.cash,
         'Income' => row.kind == ActivityKind.income,
         'Charges' => row.kind == ActivityKind.charge,
@@ -199,7 +279,8 @@ class _ActivityViewState extends State<ActivityView> {
           ? const _Empty(text: 'No transactions in this filter.')
           : Column(
               children: [
-                for (final row in rows.take(400)) _ActivityTile(entry: row, session: widget.session),
+                for (final row in rows.take(400))
+                  _ActivityTile(entry: row, session: widget.session),
               ],
             ),
     );
@@ -215,7 +296,8 @@ class AccountsView extends StatelessWidget {
   Widget build(BuildContext context) {
     return _Page(
       title: 'Accounts',
-      subtitle: 'Balances follow Portfolio Performance’s sign convention: deposits, dividends, interest, sales, and refunds add; purchases, fees, taxes, and withdrawals subtract.',
+      subtitle:
+          'Balances follow Portfolio Performance’s sign convention: deposits, dividends, interest, sales, and refunds add; purchases, fees, taxes, and withdrawals subtract.',
       child: session.client.accounts.isEmpty
           ? const _Empty(text: 'No accounts in this file.')
           : Column(
@@ -253,11 +335,15 @@ class _SecuritiesViewState extends State<SecuritiesView> {
     }).toList();
     return _Page(
       title: 'Securities',
-      subtitle: '${widget.session.client.securities.length} instruments, including ones with no open holding.',
+      subtitle:
+          '${widget.session.client.securities.length} instruments, including ones with no open holding.',
       trailing: SizedBox(
         width: 240,
         child: TextField(
-          decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Name, ISIN, ticker'),
+          decoration: const InputDecoration(
+            prefixIcon: Icon(Icons.search),
+            hintText: 'Name, ISIN, ticker',
+          ),
           onChanged: (value) => setState(() => _query = value),
         ),
       ),
@@ -265,11 +351,52 @@ class _SecuritiesViewState extends State<SecuritiesView> {
           ? const _Empty(text: 'Nothing matches that search.')
           : Column(
               children: [
-                for (final security in securities) _SecurityTile(security: security),
+                for (final security in securities)
+                  _SecurityTile(security: security),
               ],
             ),
     );
   }
+}
+
+String _converterLabel(AttributeType type) {
+  final converter = type.converterClass
+      ?.split(r'$')
+      .last
+      .replaceAll('Converter', '');
+  if (converter != null && converter.isNotEmpty) return converter;
+  return type.target.split('.').last;
+}
+
+List<String> _attributeValues(Client client) {
+  final lines = <String>[];
+  void take(String owner, Map<String, String> values, String targetSuffix) {
+    for (final entry in values.entries) {
+      AttributeType? type;
+      for (final candidate in client.attributeTypes) {
+        if (candidate.id == entry.key &&
+            candidate.target.endsWith(targetSuffix)) {
+          type = candidate;
+          break;
+        }
+      }
+      final shown = type == null
+          ? entry.value
+          : formatAttributeValue(type, entry.value);
+      lines.add('$owner · ${type?.name ?? entry.key}: $shown');
+    }
+  }
+
+  for (final security in client.securities) {
+    take(security.label, security.attributes, 'Security');
+  }
+  for (final account in client.accounts) {
+    take(account.name, account.attributes, 'Account');
+  }
+  for (final portfolio in client.portfolios) {
+    take(portfolio.name, portfolio.attributes, 'Portfolio');
+  }
+  return lines;
 }
 
 class StructureView extends StatelessWidget {
@@ -284,24 +411,19 @@ class StructureView extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
       children: [
-        Text('Classifications', style: Theme.of(context).textTheme.headlineMedium),
+        Text(
+          'Classifications',
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
         if (session.client.dashboards.isNotEmpty) ...[
           const SizedBox(height: 16),
           for (final dashboard in session.client.dashboards)
             _Panel(
               title: dashboard.name,
-              subtitle: dashboard.configuration.entries.map((entry) => '${entry.key} ${entry.value}').join(' · '),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final column in dashboard.columns)
-                    for (final widget in column.widgets)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 4),
-                        child: Text(widget.type == 'HEADING' ? widget.label : '${widget.label} · ${widget.type}', style: Theme.of(context).textTheme.bodyMedium),
-                      ),
-                ],
-              ),
+              subtitle: dashboard.configuration.entries
+                  .map((entry) => '${entry.key} ${entry.value}')
+                  .join(' · '),
+              child: DashboardGrid(session: session, dashboard: dashboard),
             ),
         ],
         if (session.client.attributeTypes.isNotEmpty) ...[
@@ -312,7 +434,18 @@ class StructureView extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 for (final type in session.client.attributeTypes)
-                  Text('${type.name} · ${type.target.split('.').last}', style: Theme.of(context).textTheme.bodySmall),
+                  Text(
+                    '${type.name} · ${_converterLabel(type)}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                for (final line in _attributeValues(session.client))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      line,
+                      style: Theme.of(context).textTheme.bodyMedium,
+                    ),
+                  ),
               ],
             ),
           ),
@@ -329,7 +462,14 @@ class StructureView extends StatelessWidget {
                     '${formatDate(booking.date)} · ${booking.plan.name ?? 'Plan'} · ${formatAmount(booking.amount)} · ${booking.blocked ?? booking.kind}',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
-                if (onBookPlans != null) Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: onBookPlans, child: const Text('Book due plans'))),
+                if (onBookPlans != null)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: onBookPlans,
+                      child: const Text('Book due plans'),
+                    ),
+                  ),
               ],
             ),
           ),
@@ -341,13 +481,20 @@ class StructureView extends StatelessWidget {
         ),
         const SizedBox(height: 16),
         if (client.taxonomies.isEmpty)
-          const _Empty(text: 'This file has no taxonomies. Open the “Taxonomy cases” sample to see them.')
+          const _Empty(
+            text:
+                'This file has no taxonomies. Open the “Taxonomy cases” sample to see them.',
+          )
         else
           for (final taxonomy in client.taxonomies) ...[
             _Panel(
               title: taxonomy.name,
               subtitle: taxonomy.source,
-              child: _ClassificationTree(node: taxonomy.root, client: client, depth: 0),
+              child: _ClassificationTree(
+                node: taxonomy.root,
+                client: client,
+                depth: 0,
+              ),
             ),
             const SizedBox(height: 12),
           ],
@@ -360,11 +507,18 @@ class StructureView extends StatelessWidget {
           for (final watchlist in client.watchlists)
             _Panel(
               title: watchlist.name,
-              child: Text(watchlist.securityIds.map((id) => client.security(id)?.label ?? id).join(', ')),
+              child: Text(
+                watchlist.securityIds
+                    .map((id) => client.security(id)?.label ?? id)
+                    .join(', '),
+              ),
             ),
         if (client.bookmarks.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text('Quote bookmarks', style: Theme.of(context).textTheme.headlineSmall),
+          Text(
+            'Quote bookmarks',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
           const SizedBox(height: 8),
           _Panel(
             title: '${client.bookmarks.length} patterns',
@@ -374,7 +528,10 @@ class StructureView extends StatelessWidget {
                 for (final bookmark in client.bookmarks.take(8))
                   Padding(
                     padding: const EdgeInsets.only(bottom: 6),
-                    child: Text('${bookmark.label}  ·  ${bookmark.pattern}', style: Theme.of(context).textTheme.bodySmall),
+                    child: Text(
+                      '${bookmark.label}  ·  ${bookmark.pattern}',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ),
               ],
             ),
@@ -382,14 +539,18 @@ class StructureView extends StatelessWidget {
         ],
         if (client.plans.isNotEmpty) ...[
           const SizedBox(height: 16),
-          Text('Investment plans', style: Theme.of(context).textTheme.headlineSmall),
+          Text(
+            'Investment plans',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
           const SizedBox(height: 8),
           for (final plan in client.plans)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: _Panel(
                 title: plan.name ?? 'Plan',
-                subtitle: '${plan.type ?? 'Purchase'} · ${formatAmount(plan.amount)} every ${plan.interval} month(s)',
+                subtitle:
+                    '${plan.type ?? 'Purchase'} · ${formatAmount(plan.amount)} every ${plan.interval} month(s)',
                 child: const SizedBox.shrink(),
               ),
             ),
@@ -400,17 +561,25 @@ class StructureView extends StatelessWidget {
 }
 
 class MetricCard extends StatelessWidget {
-  const MetricCard({super.key, required this.label, required this.value, required this.detail, this.tone});
+  const MetricCard({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.detail,
+    this.tone,
+    this.width = 220,
+  });
 
   final String label;
   final String value;
   final String detail;
   final num? tone;
+  final double width;
 
   @override
   Widget build(BuildContext context) {
     return SizedBox(
-      width: 220,
+      width: width,
       child: Card(
         child: Padding(
           padding: const EdgeInsets.all(16),
@@ -422,9 +591,9 @@ class MetricCard extends StatelessWidget {
               Text(
                 value,
                 style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: tone == null ? null : gainColor(context, tone!),
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
+                  color: tone == null ? null : gainColor(context, tone!),
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
               const SizedBox(height: 6),
               Text(detail, style: Theme.of(context).textTheme.bodySmall),
@@ -466,7 +635,12 @@ class _Panel extends StatelessWidget {
 }
 
 class _Page extends StatelessWidget {
-  const _Page({required this.title, required this.child, this.subtitle, this.trailing});
+  const _Page({
+    required this.title,
+    required this.child,
+    this.subtitle,
+    this.trailing,
+  });
 
   final String title;
   final String? subtitle;
@@ -501,16 +675,17 @@ class _Page extends StatelessWidget {
             }
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                header,
-                const SizedBox(height: 12),
-                trailing!,
-              ],
+              children: [header, const SizedBox(height: 12), trailing!],
             );
           },
         ),
         const SizedBox(height: 16),
-        Card(child: Padding(padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4), child: child)),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: child,
+          ),
+        ),
       ],
     );
   }
@@ -530,8 +705,15 @@ class _HoldingsPreview extends StatelessWidget {
       child: Column(
         children: [
           if (rows.isEmpty) const Text('No open positions.'),
-          for (final holding in rows) _HoldingRow(holding: holding, session: session),
-          Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: onOpen, child: const Text('All holdings'))),
+          for (final holding in rows)
+            _HoldingRow(holding: holding, session: session),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: onOpen,
+              child: const Text('All holdings'),
+            ),
+          ),
         ],
       ),
     );
@@ -553,7 +735,13 @@ class _ActivityPreview extends StatelessWidget {
         children: [
           if (rows.isEmpty) const Text('No transactions.'),
           for (final row in rows) _ActivityTile(entry: row, session: session),
-          Align(alignment: Alignment.centerLeft, child: TextButton(onPressed: onOpen, child: const Text('Full activity'))),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: onOpen,
+              child: const Text('Full activity'),
+            ),
+          ),
         ],
       ),
     );
@@ -573,7 +761,9 @@ class _HoldingRow extends StatelessWidget {
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
       onTap: () => showSecurityDialog(context, holding.security),
       title: Text(holding.security.label),
-      subtitle: Text('${formatShares(holding.shares)} shares · ${holding.security.currency}${holding.quote == null ? '' : ' · quote ${formatQuote(holding.quote!)}'}'),
+      subtitle: Text(
+        '${formatShares(holding.shares)} shares · ${holding.security.currency}${holding.quote == null ? '' : ' · quote ${formatQuote(holding.quote!)}'}',
+      ),
       trailing: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 148),
         child: Column(
@@ -581,9 +771,16 @@ class _HoldingRow extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.end,
           children: [
             Text(
-              holding.marketValue == null ? '—' : formatAmount(holding.marketValue!, currency: holding.security.currency),
+              holding.marketValue == null
+                  ? '—'
+                  : formatAmount(
+                      holding.marketValue!,
+                      currency: holding.security.currency,
+                    ),
               textAlign: TextAlign.right,
-              style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()]),
+              style: const TextStyle(
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
             ),
             if (gain != null)
               Text(
@@ -607,14 +804,24 @@ class _ActivityTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final security = session.client.security(entry.securityId);
-    final where = [entry.accountName, entry.portfolioName].whereType<String>().join(' · ');
+    final where = [
+      entry.accountName,
+      entry.portfolioName,
+    ].whereType<String>().join(' · ');
     return ListTile(
       contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-      title: Text('${entry.title}${security == null ? '' : ' · ${security.label}'}'),
-      subtitle: Text('${formatDate(entry.date)}${where.isEmpty ? '' : ' · $where'}${entry.shares == null ? '' : ' · ${formatShares(entry.shares!)} sh'}'),
+      title: Text(
+        '${entry.title}${security == null ? '' : ' · ${security.label}'}',
+      ),
+      subtitle: Text(
+        '${formatDate(entry.date)}${where.isEmpty ? '' : ' · $where'}${entry.shares == null ? '' : ' · ${formatShares(entry.shares!)} sh'}',
+      ),
       trailing: Text(
         formatAmount(entry.amount, currency: entry.currency, signed: true),
-        style: TextStyle(color: gainColor(context, entry.amount), fontFeatures: const [FontFeature.tabularFigures()]),
+        style: TextStyle(
+          color: gainColor(context, entry.amount),
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
       ),
     );
   }
@@ -629,7 +836,8 @@ class _AccountCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final balance = accountBalance(account);
-    final recent = [...account.transactions]..sort((a, b) => b.date.compareTo(a.date));
+    final recent = [...account.transactions]
+      ..sort((a, b) => b.date.compareTo(a.date));
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(16),
@@ -638,20 +846,43 @@ class _AccountCard extends StatelessWidget {
           children: [
             Row(
               children: [
-                Expanded(child: Text(account.name, style: Theme.of(context).textTheme.titleLarge)),
-                Text(formatAmount(balance, currency: account.currency), style: Theme.of(context).textTheme.titleLarge?.copyWith(fontFeatures: const [FontFeature.tabularFigures()])),
+                Expanded(
+                  child: Text(
+                    account.name,
+                    style: Theme.of(context).textTheme.titleLarge,
+                  ),
+                ),
+                Text(
+                  formatAmount(balance, currency: account.currency),
+                  style: Theme.of(context).textTheme.titleLarge?.copyWith(
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
               ],
             ),
-            Text('${account.transactions.length} transactions${account.retired ? ' · retired' : ''}'),
+            Text(
+              '${account.transactions.length} transactions${account.retired ? ' · retired' : ''}',
+            ),
             const SizedBox(height: 8),
             for (final tx in recent.take(4))
               Padding(
                 padding: const EdgeInsets.symmetric(vertical: 2),
                 child: Row(
                   children: [
-                    SizedBox(width: 96, child: Text(formatDate(tx.date), style: Theme.of(context).textTheme.bodySmall)),
+                    SizedBox(
+                      width: 96,
+                      child: Text(
+                        formatDate(tx.date),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
                     Expanded(child: Text(tx.type.code.replaceAll('_', ' '))),
-                    Text(formatAmount(signedAccountAmount(tx), signed: true), style: const TextStyle(fontFeatures: [FontFeature.tabularFigures()])),
+                    Text(
+                      formatAmount(signedAccountAmount(tx), signed: true),
+                      style: const TextStyle(
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -669,21 +900,36 @@ class _SecurityTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final quote = security.latest ?? (security.prices.isEmpty ? null : security.prices.last);
-    final id = [security.isin, security.tickerSymbol, security.wkn].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
+    final quote =
+        security.latest ??
+        (security.prices.isEmpty ? null : security.prices.last);
+    final id = [
+      security.isin,
+      security.tickerSymbol,
+      security.wkn,
+    ].whereType<String>().where((s) => s.isNotEmpty).join(' · ');
     return ListTile(
       onTap: () => showSecurityDialog(context, security),
       title: Text(security.label),
-      subtitle: Text('${security.currency}${id.isEmpty ? '' : ' · $id'}${security.retired ? ' · retired' : ''}'),
+      subtitle: Text(
+        '${security.currency}${id.isEmpty ? '' : ' · $id'}${security.retired ? ' · retired' : ''}',
+      ),
       trailing: quote == null
           ? const Text('No quote')
-          : Text('${formatQuote(quote.value)}\n${formatDate(quote.date)}', textAlign: TextAlign.right),
+          : Text(
+              '${formatQuote(quote.value)}\n${formatDate(quote.date)}',
+              textAlign: TextAlign.right,
+            ),
     );
   }
 }
 
 class _ClassificationTree extends StatelessWidget {
-  const _ClassificationTree({required this.node, required this.client, required this.depth});
+  const _ClassificationTree({
+    required this.node,
+    required this.client,
+    required this.depth,
+  });
 
   final ClassificationNode node;
   final Client client;
@@ -696,7 +942,10 @@ class _ClassificationTree extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('${node.name} · ${formatWeight(node.weight)}', style: Theme.of(context).textTheme.titleSmall),
+          Text(
+            '${node.name} · ${formatWeight(node.weight)}',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
           for (final assignment in node.assignments)
             Padding(
               padding: const EdgeInsets.only(left: 12, top: 2),
@@ -705,7 +954,8 @@ class _ClassificationTree extends StatelessWidget {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
             ),
-          for (final child in node.children) _ClassificationTree(node: child, client: client, depth: depth + 1),
+          for (final child in node.children)
+            _ClassificationTree(node: child, client: client, depth: depth + 1),
         ],
       ),
     );
@@ -713,14 +963,20 @@ class _ClassificationTree extends StatelessWidget {
 }
 
 String _vehicleName(Client client, Assignment assignment) {
-  if (assignment.kind == 'account') return client.account(assignment.investmentVehicleId)?.name ?? 'Account';
+  if (assignment.kind == 'account') {
+    return client.account(assignment.investmentVehicleId)?.name ?? 'Account';
+  }
   return client.security(assignment.investmentVehicleId)?.label ?? 'Security';
 }
 
 Future<void> showSecurityDialog(BuildContext context, Security security) {
   final prices = [...security.prices]..sort((a, b) => a.date.compareTo(b.date));
   final latest = security.latest ?? (prices.isEmpty ? null : prices.last);
-  final id = [security.isin, security.tickerSymbol, security.wkn].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
+  final id = [
+    security.isin,
+    security.tickerSymbol,
+    security.wkn,
+  ].whereType<String>().where((value) => value.isNotEmpty).join(' · ');
   return showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
@@ -732,7 +988,9 @@ Future<void> showSecurityDialog(BuildContext context, Security security) {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('${security.currency}${id.isEmpty ? '' : ' · $id'}${security.retired ? ' · retired' : ''}'),
+              Text(
+                '${security.currency}${id.isEmpty ? '' : ' · $id'}${security.retired ? ' · retired' : ''}',
+              ),
               const SizedBox(height: 8),
               Text(
                 latest == null
@@ -748,7 +1006,10 @@ Future<void> showSecurityDialog(BuildContext context, Security security) {
         ),
       ),
       actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Close')),
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('Close'),
+        ),
       ],
     ),
   );
@@ -760,7 +1021,8 @@ class _Empty extends StatelessWidget {
   final String text;
 
   @override
-  Widget build(BuildContext context) => Padding(padding: const EdgeInsets.all(20), child: Text(text));
+  Widget build(BuildContext context) =>
+      Padding(padding: const EdgeInsets.all(20), child: Text(text));
 }
 
 class _Note extends StatelessWidget {

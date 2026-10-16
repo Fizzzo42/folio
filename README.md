@@ -26,9 +26,9 @@ flutter build macos
 flutter build apk
 ```
 
-Windows, macOS, and iOS builds need those SDKs. Android and iOS projects are in the tree; this environment can compile web and Linux.
+Windows, macOS, and iOS builds need those SDKs. `.github/workflows/native.yml` builds them on GitHub-hosted runners. `flutter build apk` produces `build/app/outputs/flutter-apk/app-release.apk`.
 
-The app opens a bundled performance snapshot on first launch. Use **Samples** to load the other fixtures, including a small broker CSV. **Open** imports an `.xml` or `.portfolio` file. **Record** adds a deposit, withdrawal, dividend, buy, sell, security, or account. **More** imports a CSV, exports Portfolio Performance XML or a zipped protobuf, refreshes quotes from Yahoo Finance and then Stooq, and merges the latest ECB daily rates. The ledger is stored locally with `shared_preferences` (the browser’s local storage on web). The ECB history in `assets/ecb/eurofxref.csv` is loaded on startup and is not copied into that snapshot.
+The app opens a bundled performance snapshot on first launch. Use **Samples** to load the other fixtures, including a small broker CSV. **Open** imports an `.xml` or `.portfolio` file, and asks for a password when the file is encrypted. **Record** adds a deposit, withdrawal, dividend, buy, sell, security, or account. **More** imports a CSV, exports Portfolio Performance XML, a zipped protobuf, or an AES-256 file, refreshes quotes from Yahoo Finance and then Stooq, and merges the latest ECB daily rates. Structure draws the saved dashboards as a live grid and formats custom attributes with their converters. The ledger is stored locally with `shared_preferences` (the browser’s local storage on web). The ECB history in `assets/ecb/eurofxref.csv` is loaded on startup and is not copied into that snapshot.
 
 CSV columns are `Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note`. German headers (`Datum`, `Typ`, `Stück`, `Betrag`, `Währung`, `Gebühren`, `Steuern`) work too. Amounts are the cash that moved. Fees and taxes are stored on the transaction and are not added on top.
 
@@ -44,10 +44,10 @@ CSV columns are `Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note`. 
 
 Cash follows Portfolio Performance’s sign convention. Deposits, dividends, interest, sales, and refunds increase the balance. Purchases, fees, taxes, and withdrawals decrease it. Folio includes every transaction dated on or before the reporting day.
 
-Holdings sum shares across portfolios. Cost is a moving average of the cash paid, reduced in proportion when shares are sold. Cost is omitted when a trade’s currency is not the security’s currency. Realized gains use FIFO (oldest lots first) and, beside that, the moving average. A same-day transfer between portfolios moves the lots. Foreign-currency trades are left out of the gain report.
+Holdings sum shares across portfolios. Cost is a moving average of the cash paid, reduced in proportion when shares are sold. Realized gains use FIFO (oldest lots first) and, beside that, the moving average. A same-day transfer between portfolios moves the lots. A sale’s tax and fee stay on that realized row. A trade in another currency is converted with the rate recorded on the trade, or with the ECB rate.
 
 Time-weighted return treats deposits, withdrawals, and deliveries of shares as external flows. Buys, sells, dividends, interest, fees, and taxes stay inside the portfolio. A same-day transfer between two accounts of the same currency and amount is internal. The overview’s primary series converts every currency into the base currency with ECB rates (units of foreign currency per euro; weekends keep the previous observation). Each original currency is still shown on its own.
 
-Volatility is the sample standard deviation of daily returns, multiplied by the square root of 365. Semi-volatility uses only the negative days.
+Volatility is the standard deviation of log daily returns, on days the default exchange calendar is open. The sample factor is count / (count − 1), and the figure is not annualized. Semi-volatility uses that same mean and only the days below it. Maximum drawdown duration is the longest calendar stretch since a previous peak.
 
-Encrypted Portfolio Performance files (the `PORTFOLIO` signature) are rejected with an error. **More → Export XML** and **Export protobuf** write a file Folio can read back. The protobuf export is a ZIP containing `data.portfolio`. Encryption is not written. The XML is a semantic round trip, not a byte-identical copy of the original XStream document.
+Opening a password-protected file asks for the password and does not store it. **More → Export encrypted** writes AES-256 in Portfolio Performance’s format. **Export XML** and **Export protobuf** stay unencrypted. The protobuf export is a ZIP containing `data.portfolio`. The XML is a semantic round trip, not a byte-identical copy of the original XStream document.

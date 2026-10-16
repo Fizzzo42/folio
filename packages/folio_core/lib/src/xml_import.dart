@@ -13,7 +13,9 @@ class XmlPortfolioImporter {
     final document = XmlDocument.parse(xmlText);
     final root = document.rootElement;
     if (root.name.local != 'client') {
-      throw FormatException('Expected a Portfolio Performance <client> document.');
+      throw FormatException(
+        'Expected a Portfolio Performance <client> document.',
+      );
     }
     _indexIds(root);
     _version = _int(root, 'version') ?? 1;
@@ -102,14 +104,21 @@ class XmlPortfolioImporter {
           final wrapper = _child(configSet, 'configurations');
           if (wrapper != null) {
             for (final config in _named(wrapper, 'config')) {
-              configurations.add(SavedConfiguration(
-                uuid: _text(config, 'uuid') ?? '',
-                name: _text(config, 'name') ?? '',
-                data: _text(config, 'data') ?? '',
-              ));
+              configurations.add(
+                SavedConfiguration(
+                  uuid: _text(config, 'uuid') ?? '',
+                  name: _text(config, 'name') ?? '',
+                  data: _text(config, 'data') ?? '',
+                ),
+              );
             }
           }
-          client.configurationSets.add(ConfigurationSet(key: strings.first.innerText, configurations: configurations));
+          client.configurationSets.add(
+            ConfigurationSet(
+              key: strings.first.innerText,
+              configurations: configurations,
+            ),
+          );
         }
       }
     }
@@ -164,22 +173,28 @@ class XmlPortfolioImporter {
     if (latest != null) security.latest = _buildPrice(latest, full: true);
     final events = _child(resolved, 'events');
     if (events != null) {
-      for (final event in events.childElements.where((e) => e.name.local == 'event' || e.name.local == 'dividendEvent')) {
+      for (final event in events.childElements.where(
+        (e) => e.name.local == 'event' || e.name.local == 'dividendEvent',
+      )) {
         final date = _date(event, 'date');
         if (date == null) continue;
-        security.events.add(SecurityEvent(
-          type: _text(event, 'type') ?? event.name.local,
-          date: date,
-          details: _text(event, 'details'),
-          source: _text(event, 'source'),
-        ));
+        security.events.add(
+          SecurityEvent(
+            type: _text(event, 'type') ?? event.name.local,
+            date: date,
+            details: _text(event, 'details'),
+            source: _text(event, 'source'),
+          ),
+        );
       }
     }
     for (final property in _named(resolved, 'property')) {
       final type = property.getAttribute('type');
       final name = property.getAttribute('name');
       if (type == null || name == null) continue;
-      security.properties.add(SecurityProperty(type: type, name: name, value: property.innerText));
+      security.properties.add(
+        SecurityProperty(type: type, name: name, value: property.innerText),
+      );
     }
     security.attributes.addAll(_attributeMap(resolved));
     return security;
@@ -193,7 +208,17 @@ class XmlPortfolioImporter {
     for (final entry in _named(map, 'entry')) {
       final children = entry.childElements.toList();
       if (children.length < 2) continue;
-      values[children.first.innerText.trim()] = children[1].innerText.trim();
+      final key = children.first.innerText.trim();
+      final value = children[1];
+      final tag = value.name.local.toLowerCase();
+      final text = value.innerText.trim();
+      values[key] =
+          (tag == 'double' ||
+              tag == 'long' ||
+              tag == 'boolean' ||
+              tag == 'date')
+          ? '$tag:$text'
+          : text;
     }
     return values;
   }
@@ -204,7 +229,8 @@ class XmlPortfolioImporter {
     if (config != null) {
       for (final entry in _named(config, 'entry')) {
         final strings = _named(entry, 'string');
-        if (strings.length >= 2) configuration[strings[0].innerText] = strings[1].innerText;
+        if (strings.length >= 2)
+          configuration[strings[0].innerText] = strings[1].innerText;
       }
     }
     final columns = <DashboardColumn>[];
@@ -220,20 +246,32 @@ class XmlPortfolioImporter {
             if (inner != null) {
               for (final entry in _named(inner, 'entry')) {
                 final strings = _named(entry, 'string');
-                if (strings.length >= 2) widgetConfig[strings[0].innerText] = strings[1].innerText;
+                if (strings.length >= 2)
+                  widgetConfig[strings[0].innerText] = strings[1].innerText;
               }
             }
-            widgets.add(DashboardWidgetModel(
-              type: widget.getAttribute('type') ?? '',
-              label: _text(widget, 'label') ?? '',
-              configuration: widgetConfig,
-            ));
+            widgets.add(
+              DashboardWidgetModel(
+                type: widget.getAttribute('type') ?? '',
+                label: _text(widget, 'label') ?? '',
+                configuration: widgetConfig,
+              ),
+            );
           }
         }
-        columns.add(DashboardColumn(weight: _int(column, 'weight') ?? 1, widgets: widgets));
+        columns.add(
+          DashboardColumn(
+            weight: _int(column, 'weight') ?? 1,
+            widgets: widgets,
+          ),
+        );
       }
     }
-    return Dashboard(name: element.getAttribute('name') ?? 'Dashboard', configuration: configuration, columns: columns);
+    return Dashboard(
+      name: element.getAttribute('name') ?? 'Dashboard',
+      configuration: configuration,
+      columns: columns,
+    );
   }
 
   AttributeType _attributeType(XmlElement element) {
@@ -252,15 +290,26 @@ class XmlPortfolioImporter {
     final resolved = resolve(element);
     final cached = _memo[resolved];
     if (cached is Price) return cached;
-    final date = _parseDate(resolved.getAttribute('t') ?? _text(resolved, 'date') ?? _text(resolved, 't'));
-    final raw = int.tryParse(resolved.getAttribute('v') ?? _text(resolved, 'value') ?? _text(resolved, 'v') ?? '');
+    final date = _parseDate(
+      resolved.getAttribute('t') ??
+          _text(resolved, 'date') ??
+          _text(resolved, 't'),
+    );
+    final raw = int.tryParse(
+      resolved.getAttribute('v') ??
+          _text(resolved, 'value') ??
+          _text(resolved, 'v') ??
+          '',
+    );
     final price = Price(
       date: date ?? DateTime.utc(1970),
       value: _scaleQuote(raw ?? 0),
       high: full ? _scaleQuoteNullable(_int(resolved, 'high')) : null,
       low: full ? _scaleQuoteNullable(_int(resolved, 'low')) : null,
       volume: full ? _int(resolved, 'volume') : null,
-      previousClose: full ? _scaleQuoteNullable(_int(resolved, 'previousClose')) : null,
+      previousClose: full
+          ? _scaleQuoteNullable(_int(resolved, 'previousClose'))
+          : null,
     );
     _memo[resolved] = price;
     return price;
@@ -289,7 +338,10 @@ class XmlPortfolioImporter {
     return account;
   }
 
-  AccountTransaction buildAccountTransaction(XmlElement element, String fallbackCurrency) {
+  AccountTransaction buildAccountTransaction(
+    XmlElement element,
+    String fallbackCurrency,
+  ) {
     final resolved = resolve(element);
     final cached = _memo[resolved];
     if (cached is AccountTransaction) return cached;
@@ -306,7 +358,10 @@ class XmlPortfolioImporter {
       note: _text(resolved, 'note'),
       source: _text(resolved, 'source'),
       exDate: _date(resolved, 'exDate'),
-      units: _units(resolved, _text(resolved, 'currencyCode') ?? fallbackCurrency),
+      units: _units(
+        resolved,
+        _text(resolved, 'currencyCode') ?? fallbackCurrency,
+      ),
     );
     _memo[resolved] = tx;
     return tx;
@@ -332,7 +387,8 @@ class XmlPortfolioImporter {
     if (transactions != null) {
       for (final child in _named(transactions, 'portfolio-transaction')) {
         final tx = buildPortfolioTransaction(child);
-        if (!portfolio.transactions.contains(tx)) portfolio.transactions.add(tx);
+        if (!portfolio.transactions.contains(tx))
+          portfolio.transactions.add(tx);
       }
     }
     return portfolio;
@@ -347,10 +403,14 @@ class XmlPortfolioImporter {
     final fees = _int(resolved, 'fees') ?? 0;
     final taxes = _int(resolved, 'taxes') ?? 0;
     if (fees != 0 && !units.any((u) => u.type == UnitType.fee)) {
-      units.add(TransactionUnit(type: UnitType.fee, currency: currency, amount: fees));
+      units.add(
+        TransactionUnit(type: UnitType.fee, currency: currency, amount: fees),
+      );
     }
     if (taxes != 0 && !units.any((u) => u.type == UnitType.tax)) {
-      units.add(TransactionUnit(type: UnitType.tax, currency: currency, amount: taxes));
+      units.add(
+        TransactionUnit(type: UnitType.tax, currency: currency, amount: taxes),
+      );
     }
     final tx = PortfolioTransaction(
       uuid: _text(resolved, 'uuid') ?? newId(),
@@ -377,7 +437,10 @@ class XmlPortfolioImporter {
         ids.add(buildSecurity(security).uuid);
       }
     }
-    return Watchlist(name: _text(resolved, 'name') ?? 'Watchlist', securityIds: ids);
+    return Watchlist(
+      name: _text(resolved, 'name') ?? 'Watchlist',
+      securityIds: ids,
+    );
   }
 
   Taxonomy buildTaxonomy(XmlElement element) {
@@ -388,7 +451,10 @@ class XmlPortfolioImporter {
       name: _text(resolved, 'name') ?? 'Taxonomy',
       source: _text(resolved, 'source'),
       root: root == null
-          ? ClassificationNode(id: newId(), name: _text(resolved, 'name') ?? 'Taxonomy')
+          ? ClassificationNode(
+              id: newId(),
+              name: _text(resolved, 'name') ?? 'Taxonomy',
+            )
           : buildClassification(root),
     );
   }
@@ -418,13 +484,17 @@ class XmlPortfolioImporter {
         if (vehicle == null) continue;
         final target = resolve(vehicle);
         final kind = target.name.local == 'account' ? 'account' : 'security';
-        final id = kind == 'account' ? buildAccount(target).uuid : buildSecurity(target).uuid;
-        node.assignments.add(Assignment(
-          investmentVehicleId: id,
-          kind: kind,
-          weight: _int(assignment, 'weight') ?? 0,
-          rank: _int(assignment, 'rank') ?? 0,
-        ));
+        final id = kind == 'account'
+            ? buildAccount(target).uuid
+            : buildSecurity(target).uuid;
+        node.assignments.add(
+          Assignment(
+            investmentVehicleId: id,
+            kind: kind,
+            weight: _int(assignment, 'weight') ?? 0,
+            rank: _int(assignment, 'rank') ?? 0,
+          ),
+        );
       }
     }
     return node;
@@ -436,7 +506,10 @@ class XmlPortfolioImporter {
       name: _text(resolved, 'name'),
       note: _text(resolved, 'note'),
       securityId: _optionalRef(_child(resolved, 'security'), buildSecurity),
-      portfolioId: _optionalRef(_child(resolved, 'portfolio'), (el) => buildPortfolio(el)),
+      portfolioId: _optionalRef(
+        _child(resolved, 'portfolio'),
+        (el) => buildPortfolio(el),
+      ),
       accountId: _optionalRef(_child(resolved, 'account'), buildAccount),
       autoGenerate: _bool(resolved, 'autoGenerate'),
       start: _date(resolved, 'start'),
@@ -448,7 +521,10 @@ class XmlPortfolioImporter {
     );
   }
 
-  String? _optionalRef<T>(XmlElement? element, T Function(XmlElement element) build) {
+  String? _optionalRef<T>(
+    XmlElement? element,
+    T Function(XmlElement element) build,
+  ) {
     if (element == null) return null;
     final built = build(element);
     if (built is Security) return built.uuid;
@@ -471,14 +547,18 @@ class XmlPortfolioImporter {
       if (type == null) continue;
       final amount = _child(unit, 'amount');
       final forex = _child(unit, 'forex');
-      units.add(TransactionUnit(
-        type: type,
-        currency: amount?.getAttribute('currency') ?? currency,
-        amount: int.tryParse(amount?.getAttribute('amount') ?? '') ?? 0,
-        forexCurrency: forex?.getAttribute('currency'),
-        forexAmount: forex == null ? null : int.tryParse(forex.getAttribute('amount') ?? ''),
-        exchangeRate: _text(unit, 'exchangeRate'),
-      ));
+      units.add(
+        TransactionUnit(
+          type: type,
+          currency: amount?.getAttribute('currency') ?? currency,
+          amount: int.tryParse(amount?.getAttribute('amount') ?? '') ?? 0,
+          forexCurrency: forex?.getAttribute('currency'),
+          forexAmount: forex == null
+              ? null
+              : int.tryParse(forex.getAttribute('amount') ?? ''),
+          exchangeRate: _text(unit, 'exchangeRate'),
+        ),
+      );
     }
     return units;
   }
@@ -520,14 +600,18 @@ class XmlPortfolioImporter {
         warnings.add('Reference walked above the document: $ref');
         return origin;
       }
-      final match = RegExp(r'^([A-Za-z_][\w-]*)(?:\[(\d+)\])?$').firstMatch(part);
+      final match = RegExp(
+        r'^([A-Za-z_][\w-]*)(?:\[(\d+)\])?$',
+      ).firstMatch(part);
       if (match == null) {
         warnings.add('Unrecognized reference segment "$part".');
         return origin;
       }
       final name = match.group(1)!;
       final index = int.parse(match.group(2) ?? '1');
-      final kids = current.childElements.where((child) => child.name.local == name).toList();
+      final kids = current.childElements
+          .where((child) => child.name.local == name)
+          .toList();
       if (index < 1 || index > kids.length) {
         warnings.add('Could not resolve $ref.');
         return origin;
@@ -553,7 +637,8 @@ class XmlPortfolioImporter {
     return scaled;
   }
 
-  int? _scaleQuoteNullable(int? value) => value == null ? null : _scaleQuote(value);
+  int? _scaleQuoteNullable(int? value) =>
+      value == null ? null : _scaleQuote(value);
 
   int _scaleShares(int value) {
     var scaled = value;
@@ -562,7 +647,8 @@ class XmlPortfolioImporter {
     return scaled;
   }
 
-  String _currency(XmlElement element) => _text(element, 'currencyCode') ?? 'EUR';
+  String _currency(XmlElement element) =>
+      _text(element, 'currencyCode') ?? 'EUR';
 
   XmlElement? _child(XmlElement element, String name) {
     for (final child in element.childElements) {
@@ -577,8 +663,8 @@ class XmlPortfolioImporter {
   String? _text(XmlElement element, String name) {
     final child = _child(element, name);
     if (child == null) return null;
-    if (child.getAttribute('reference') != null) return null;
-    final text = child.innerText.trim();
+    final resolved = resolve(child);
+    final text = resolved.innerText.trim();
     return text.isEmpty ? null : text;
   }
 
@@ -590,7 +676,8 @@ class XmlPortfolioImporter {
 
   bool _bool(XmlElement element, String name) => _text(element, name) == 'true';
 
-  DateTime? _date(XmlElement element, String name) => _parseDate(_text(element, name));
+  DateTime? _date(XmlElement element, String name) =>
+      _parseDate(_text(element, name));
 
   DateTime? _parseDate(String? raw) {
     if (raw == null || raw.isEmpty) return null;

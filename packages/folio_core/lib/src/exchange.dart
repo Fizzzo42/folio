@@ -111,7 +111,9 @@ class ExchangeRates {
         low = mid + 1;
       }
     }
-    if (found < 0) return null;
+    // A date before the first observation uses that first rate, matching
+    // Portfolio Performance's exchange-rate lookup.
+    if (found < 0) return series.first.perEuro;
     return series[found].perEuro;
   }
 

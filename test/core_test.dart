@@ -484,7 +484,81 @@ void main() {
     expect(report.average.single.cost, 30000);
     expect(report.average.single.gain, 10000);
     expect(report.total(report.fifo, 'EUR'), 15000);
+    expect(report.fifo.single.tax, 0);
   });
+
+  test(
+    'fifo keeps sale tax on the closed lot and converts a foreign trade',
+    () {
+      final security = Security(uuid: 'sec', name: 'Fund', currency: 'EUR');
+      final portfolio = Portfolio(uuid: 'pf', name: 'Depot');
+      portfolio.transactions.add(
+        PortfolioTransaction(
+          uuid: 'buy',
+          date: DateTime.utc(2024, 1, 2),
+          currency: 'USD',
+          amount: 12000,
+          shares: 10 * shareFactor,
+          type: PortfolioTransactionType.buy,
+          securityId: 'sec',
+          units: [
+            TransactionUnit(
+              type: UnitType.grossValue,
+              currency: 'USD',
+              amount: 12000,
+              forexCurrency: 'EUR',
+              forexAmount: 10000,
+            ),
+          ],
+        ),
+      );
+      portfolio.transactions.add(
+        PortfolioTransaction(
+          uuid: 'sell',
+          date: DateTime.utc(2024, 6, 1),
+          currency: 'EUR',
+          amount: 15000,
+          shares: 10 * shareFactor,
+          type: PortfolioTransactionType.sell,
+          securityId: 'sec',
+          units: [
+            TransactionUnit(type: UnitType.tax, currency: 'EUR', amount: 300),
+            TransactionUnit(type: UnitType.fee, currency: 'EUR', amount: 50),
+          ],
+        ),
+      );
+      final client = Client(securities: [security], portfolios: [portfolio]);
+      final row = gainReport(client).fifo.single;
+      expect(row.cost, 10000);
+      expect(row.proceeds, 15000);
+      expect(row.gain, 5000);
+      expect(row.tax, 300);
+      expect(row.fee, 50);
+
+      final typed = AttributeType(
+        id: 'ter',
+        name: 'TER',
+        target: 'Security',
+        converterClass:
+            r'name.abuchen.portfolio.model.AttributeType$PercentConverter',
+      );
+      expect(formatAttributeValue(typed, 'double:0.0125'), '1.25%');
+      expect(formatAttributeValue(typed, '19%'), '19.00%');
+      final amount = AttributeType(
+        id: 'aum',
+        name: 'AUM',
+        target: 'Security',
+        converterClass:
+            r'name.abuchen.portfolio.model.AttributeType$AmountPlainConverter',
+      );
+      expect(formatAttributeValue(amount, 'long:150000'), '1500');
+      final window = reportingWindow('L1Y0', DateTime.utc(2015, 1, 14));
+      expect(window!.start, DateTime.utc(2014, 1, 14));
+      expect(window.end, DateTime.utc(2015, 1, 14));
+      final trading = reportingWindow('T1', DateTime.utc(2015, 1, 12));
+      expect(trading!.start, DateTime.utc(2015, 1, 9));
+    },
+  );
 
   test('quote files from Yahoo and Stooq become price points', () {
     final stamp = DateTime.utc(2024, 1, 2).millisecondsSinceEpoch ~/ 1000;
@@ -540,6 +614,100 @@ Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
     expect(accountBalance(account), 30000);
     expect(duePlanBookings(client, today: DateTime.utc(2024, 3, 20)), isEmpty);
   });
+
+  test('client index deltas match the Portfolio Performance excel sample', () {
+    final client = Client(baseCurrency: 'EUR');
+    final account = addAccount(client, name: 'Cash', currency: 'EUR');
+    void cash(AccountTransactionType type, String day, String amount) {
+      addCashTransaction(
+        client,
+        account: account,
+        type: type,
+        date: DateTime.parse(day),
+        amount: parseScaled(amount, moneyScale),
+      );
+    }
+
+    cash(AccountTransactionType.deposit, '2011-12-31', '10000');
+    cash(AccountTransactionType.interest, '2012-01-01', '230');
+    cash(AccountTransactionType.deposit, '2012-01-02', '200');
+    cash(AccountTransactionType.interest, '2012-01-02', '200');
+    cash(AccountTransactionType.removal, '2012-01-03', '400');
+    cash(AccountTransactionType.fees, '2012-01-03', '234.41');
+    cash(AccountTransactionType.interest, '2012-01-04', '293.99');
+    cash(AccountTransactionType.interest, '2012-01-05', '293.99');
+    cash(AccountTransactionType.deposit, '2012-01-06', '5400');
+    cash(AccountTransactionType.interest, '2012-01-06', '195.99');
+    cash(AccountTransactionType.removal, '2012-01-07', '3697.04');
+    cash(AccountTransactionType.fees, '2012-01-07', '882.52');
+    cash(AccountTransactionType.fees, '2012-01-08', '1003.85');
+
+    final series = ttwror(
+      client,
+      currency: 'EUR',
+      start: DateTime.utc(2011, 12, 31),
+      end: DateTime.utc(2012, 1, 8),
+    );
+    final delta = series.points.map((point) => point.delta).toList();
+    expect(delta[0], 0);
+    expect(delta[1], closeTo(0.023, 0.00001));
+    expect(delta[2], closeTo(0.019175455, 0.00001));
+    expect(delta[3], closeTo(-0.0220517, 0.00001));
+    expect(delta[4], closeTo(0.0294117647, 0.00001));
+    expect(delta[5], closeTo(0.0285714286, 0.00001));
+    expect(delta[6], closeTo(0.012261967, 0.00001));
+    expect(delta[7], closeTo(-0.0545454545, 0.00001));
+    expect(delta[8], closeTo(-0.0865384615, 0.00001));
+    expect(series.points.last.accumulated, closeTo(-0.056182678, 0.00001));
+  });
+
+  test('volatility of the held-shares fixture matches the excel figure', () {
+    final client = _import('volatility.xml').client;
+    final series = ttwror(
+      client,
+      currency: 'EUR',
+      start: DateTime.utc(2014, 1, 31),
+      end: DateTime.utc(2014, 7, 31),
+    );
+    expect(series.volatility, closeTo(0.141568791460, 1e-8));
+  });
+
+  test(
+    'performance snapshot categories match Portfolio Performance for 2 to 14 Jan 2015',
+    () {
+      final client = _import('client_performance_snapshot.xml').client;
+      final rates = ExchangeRates.parseCsv('''
+date,USD,CHF
+2014-12-31,1.2141,1.2024
+2015-01-02,1.2043,1.2022
+2015-01-05,1.1915,1.2016
+2015-01-06,1.1914,1.2014
+2015-01-07,1.1831,1.2011
+2015-01-08,1.1768,1.2010
+2015-01-09,1.1813,1.2010
+2015-01-12,1.1804,1.2010
+2015-01-13,1.1782,1.2010
+2015-01-14,1.1775,1.2010
+2015-01-15,1.1708,1.0280
+2015-01-16,1.1588,1.0128
+''');
+      final statement = performanceStatement(
+        client,
+        rates,
+        start: DateTime.utc(2015, 1, 2),
+        end: DateTime.utc(2015, 1, 14),
+      );
+      expect(statement.initialValue, 212858);
+      expect(statement.finalValue, 285432);
+      expect(statement.earnings, 2854);
+      expect(statement.fees, 1752);
+      expect(statement.taxes, 11650);
+      expect(statement.transfers, 78749);
+      expect(statement.currencyGains, 1768);
+      expect(statement.capitalGains, 2135);
+      expect(statement.realizedCapitalGains, 469);
+    },
+  );
 
   test('xml and protobuf round trip the sample dividend and a purchase', () {
     final snapshot = _import('client_performance_snapshot.xml');
@@ -635,6 +803,52 @@ Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
       boughtAgain.accounts.single.transactions.single.type,
       AccountTransactionType.buy,
     );
+  });
+
+  test('password-protected files open and round-trip', () {
+    for (final name in ['locked-aes256.portfolio', 'locked-aes128.portfolio']) {
+      expect(
+        () => importPortfolioBytes(
+          File('assets/samples/$name').readAsBytesSync(),
+        ),
+        throwsA(
+          isA<PortfolioFormatException>().having(
+            (error) => error.needsPassword,
+            'needsPassword',
+            isTrue,
+          ),
+        ),
+      );
+      final opened = importPortfolioBytes(
+        File('assets/samples/$name').readAsBytesSync(),
+        password: 'folio-test',
+      );
+      expect(opened.client.accounts.single.name, 'Locked cash');
+      expect(
+        () => importPortfolioBytes(
+          File('assets/samples/$name').readAsBytesSync(),
+          password: 'wrong',
+        ),
+        throwsA(
+          isA<PortfolioFormatException>().having(
+            (error) => error.message,
+            'message',
+            contains('password'),
+          ),
+        ),
+      );
+    }
+
+    final client = Client(
+      accounts: [Account(uuid: 'a', name: 'Locked cash', currency: 'EUR')],
+    );
+    final xml = utf8.encode(exportPortfolioXml(client));
+    for (final aes256 in [true, false]) {
+      final sealed = encryptPortfolio(xml, 'café', aes256: aes256, version: 70);
+      final again = importPortfolioBytes(sealed, password: 'café');
+      expect(again.client.accounts.single.name, 'Locked cash');
+      expect(again.client.baseCurrency, 'EUR');
+    }
   });
 }
 

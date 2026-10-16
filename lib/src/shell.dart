@@ -79,20 +79,26 @@ class _FolioShellState extends ConsumerState<FolioShell> {
                   onCsvSample: _importSampleCsv,
                   onAction: _more,
                 ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
-                  child: Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final item in _sections)
-                        ChoiceChip(
-                          avatar: Icon(item.$3, size: 18),
-                          label: Text(item.$2),
-                          selected: _section == item.$1,
-                          onSelected: (_) => setState(() => _section = item.$1),
-                        ),
-                    ],
+                SizedBox(
+                  height: 48,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 12),
+                    child: Row(
+                      children: [
+                        for (final item in _sections)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: ChoiceChip(
+                              avatar: Icon(item.$3, size: 18),
+                              label: Text(item.$2),
+                              selected: _section == item.$1,
+                              onSelected: (_) =>
+                                  setState(() => _section = item.$1),
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
                 Expanded(child: body),
@@ -163,9 +169,7 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         _toast('That file could not be read.');
         return;
       }
-      await ref
-          .read(sessionProvider.notifier)
-          .openBytes(bytes, label: file.name);
+      await _openBytes(bytes, file.name);
     } on PortfolioFormatException catch (error) {
       _toast(error.message);
     } catch (error) {
@@ -185,6 +189,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         await _exportXml();
       case 'protobuf':
         await _exportProtobuf();
+      case 'encrypted':
+        await _exportEncrypted();
       case 'quotes':
         await _refreshQuotes();
       case 'rates':
@@ -250,6 +256,142 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     await _save('folio.portfolio', exportPortfolioZip(session.client), [
       'portfolio',
     ]);
+  }
+
+  Future<void> _exportEncrypted() async {
+    final session = ref.read(sessionProvider).value;
+    if (session == null) return;
+    final password = await _askPassword(
+      title: 'Encrypt this ledger',
+      confirm: true,
+    );
+    if (password == null || !mounted) return;
+    final xml = utf8.encode(exportPortfolioXml(session.client));
+    final bytes = encryptPortfolio(
+      xml,
+      password,
+      version: session.client.version < 1 ? 70 : session.client.version,
+    );
+    await _save('folio-encrypted.portfolio', bytes, ['portfolio']);
+  }
+
+  Future<void> _openBytes(Uint8List bytes, String label) async {
+    try {
+      await ref.read(sessionProvider.notifier).openBytes(bytes, label: label);
+    } on PortfolioFormatException catch (error) {
+      if (!error.needsPassword || !mounted) rethrow;
+      final password = await _askPassword(title: 'Open encrypted file');
+      if (password == null || !mounted) return;
+      await ref
+          .read(sessionProvider.notifier)
+          .openBytes(bytes, label: label, password: password);
+    }
+  }
+
+  Future<String?> _askPassword({required String title, bool confirm = false}) {
+    final password = TextEditingController();
+    final again = TextEditingController();
+    var mismatch = false;
+    return showDialog<String>(
+      context: context,
+      builder: (context) {
+        return StatefulBuilder(
+          builder: (context, setLocal) {
+            return AlertDialog(
+              title: Text(title),
+              content: SizedBox(
+                width: MediaQuery.sizeOf(context).width < 480 ? MediaQuery.sizeOf(context).width : 420,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      confirm
+                          ? 'AES-256, the same wrapping Portfolio Performance uses. The password stays on this machine for this save only.'
+                          : 'Portfolio Performance encrypted this file. The password is used to open it and is not stored.',
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: password,
+                      obscureText: true,
+                      autofocus: true,
+                      decoration: const InputDecoration(labelText: 'Password'),
+                      onSubmitted: (_) => _submitPassword(
+                        context,
+                        password,
+                        again,
+                        confirm,
+                        setLocal,
+                        (value) => mismatch = value,
+                      ),
+                    ),
+                    if (confirm) ...[
+                      const SizedBox(height: 8),
+                      TextField(
+                        controller: again,
+                        obscureText: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Confirm password',
+                        ),
+                        onSubmitted: (_) => _submitPassword(
+                          context,
+                          password,
+                          again,
+                          confirm,
+                          setLocal,
+                          (value) => mismatch = value,
+                        ),
+                      ),
+                    ],
+                    if (mismatch)
+                      const Padding(
+                        padding: EdgeInsets.only(top: 8),
+                        child: Text('The two passwords differ.'),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton(
+                  onPressed: () => _submitPassword(
+                    context,
+                    password,
+                    again,
+                    confirm,
+                    setLocal,
+                    (value) => mismatch = value,
+                  ),
+                  child: Text(confirm ? 'Encrypt' : 'Open'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    ).whenComplete(() {
+      password.dispose();
+      again.dispose();
+    });
+  }
+
+  void _submitPassword(
+    BuildContext context,
+    TextEditingController password,
+    TextEditingController again,
+    bool confirm,
+    void Function(void Function()) setLocal,
+    void Function(bool mismatch) mark,
+  ) {
+    if (password.text.isEmpty) return;
+    if (confirm && password.text != again.text) {
+      setLocal(() => mark(true));
+      return;
+    }
+    Navigator.pop(context, password.text);
   }
 
   Future<void> _save(
@@ -474,6 +616,10 @@ class _TopBar extends StatelessWidget {
                     PopupMenuItem(
                       value: 'protobuf',
                       child: Text('Export protobuf'),
+                    ),
+                    PopupMenuItem(
+                      value: 'encrypted',
+                      child: Text('Export encrypted'),
                     ),
                     PopupMenuItem(
                       value: 'quotes',

@@ -10,4 +10,5 @@ environment:
 
 dependencies:
   archive: ^4.0.7
+  pointycastle: ^4.0.0
   xml: ^6.5.0

@@ -13,20 +13,21 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - Protobuf binary (`PPPBV1`), raw or inside a ZIP (`data.portfolio`). Zipped XML (`data.xml`) is read as well.
 - Historical scale upgrades for file versions before the current money (2 dp), share (8 dp), and quote (8 dp) scales. A shared price object is scaled once.
 - Versions before 29 are forced to EUR, matching the original upgrade.
-- Encrypted files are detected and rejected. Password decryption is not implemented.
-- Dashboards, custom attribute types, and saved configuration sets are imported. Attribute values on a security, account, portfolio, or plan are kept as strings. The structure page lists dashboard widgets and attribute definitions. It does not recompute each Portfolio Performance widget type; the overview already shows those measures.
+- Password-protected files open and save. The wrapping is Portfolio Performance’s: a `PORTFOLIO` signature, PBKDF2-HMAC-SHA1 (65536 rounds), and AES-CBC. AES-128 and AES-256 both open. Saving uses AES-256 around an XML payload. The password is not stored.
+- Dashboards, custom attribute types, and saved configuration sets are imported. The structure page draws each dashboard as a live grid. TTWROR, IRR, absolute change, delta, drawdown, volatility, and the calculation widget use the reporting-period code on the widget or the dashboard (`L1Y0`, `T1`, `D5`). The window is measured from the ledger’s last valuation. Percent, amount, quote, share, and boolean attribute values are formatted from the converter. A typed XML value (`double`, `long`) is kept through export.
 
 ### Phase 2 — Figures
 
 - Account balances and signed holdings.
 - Moving-average cost in the security currency, and market value from shares times the latest quote on or before the reporting day.
 - Dividend totals, gross of tax and fees on a credit.
-- True time-weighted rate of return, annualized return, and maximum drawdown. The window runs from the day before the first event through the last event.
+- True time-weighted rate of return, annualized return, and maximum drawdown. The window runs from the day before the first event through the last event. External flows are deposits, removals, and inbound or outbound deliveries. A transfer between two accounts in the same ledger is not an external flow. The first day of a window is a valuation, so a transaction on that day is not a flow.
 - Internal rate of return by Newton iteration on the same external-flow series.
+- Client performance snapshot categories for a half-open interval: initial value, unrealized and realized capital gains, earnings, fees, taxes, transfers, currency gains on foreign cash, and final value. Capital gains value the position at the start of the interval, then match sales to those lots using gross proceeds. The 2 January to 14 January 2015 fixture matches Portfolio Performance to the cent, including unrealized 21.35 and realized 4.69.
 - Per-currency series, plus a combined series that converts cash and holdings into the base currency with ECB euro reference rates. A missing rate is named and left out. The bundled history runs from 1999-01-04. A daily file can be merged from the ECB site.
 - Activity list that pairs a buy or sell’s cash leg and share leg into one row.
-- FIFO and moving-average realized gains. A sale consumes the oldest lots. A same-day portfolio transfer moves lots. Trades whose currency is not the security currency are left out of the gain report.
-- Volatility and semi-volatility (sample and downside deviation of daily returns, scaled by √365), drawdown duration, the last day’s delta, and absolute change after external flows.
+- FIFO and moving-average realized gains. A sale consumes the oldest lots. A same-day portfolio transfer moves lots. The sale’s tax and fee stay on that realized row. A trade in another currency uses the gross-value unit’s rate, or the ECB rate when a rate table is supplied.
+- Volatility and semi-volatility as the deviation of log returns, excluding weekends and the default exchange holidays (New Year, Good Friday, Easter Monday, Labour Day, and 24–26 December). Drawdown duration, the last day’s delta, and absolute change after external flows. The held-shares volatility fixture matches 0.141568791460. A date before the first exchange-rate observation uses that first rate.
 - Market-value chart beside the return chart.
 
 ### Phase 3 — Interface
@@ -46,15 +47,12 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - Unit tests for the importer, scale upgrades, reference resolution, protobuf parity, TTWROR, IRR, moving-average cost, the sell guard, ECB conversion, FIFO, volatility, quote parsers, CSV import, plan booking, and XML and protobuf round trips (including a zipped protobuf).
 - Widget tests for the sample balance, holdings, quote dialog, a recorded deposit, the protobuf sample, classifications on a narrow window, the dashboard and attribute list, and the sample broker CSV.
 - Web and Linux release builds.
-- XML and protobuf writers. The round trip preserves balances, holdings, the sample dividend, dashboards, and attribute types. It is a semantic match, not a byte-identical XStream document. Encrypted files are still not written.
+- XML and protobuf writers. The round trip preserves balances, holdings, the sample dividend, dashboards, and attribute types. It is a semantic match, not a byte-identical XStream document. Encrypted files round-trip, and files written by Java’s AES-128 and AES-256 paths open with the same password.
 
 ## Still open
 
-- Password decryption and writing encrypted files.
 - Taxes attached to a specific FIFO lot, and foreign-currency trades inside the gain report.
 - A certified match of the combined return against Portfolio Performance’s own number for the sample file. The per-currency series follows the published linking rule; the combined series uses the same rule after ECB conversion.
-- Dashboard widgets as a live grid. The structure page lists the saved widgets; the overview computes the measures.
-- Percent and amount attribute converters. Values stay strings.
 - PDF broker import, and broker-specific CSV dialects beyond the Folio header and its German aliases.
 - Quote feeds beyond Yahoo and Stooq, and any source that requires a key.
-- Windows, macOS, iOS, and Android release builds. The projects are in the tree; this environment compiles web and Linux.
+- Windows, macOS, and iOS release builds on a machine with those SDKs. GitHub Actions workflows in `.github/workflows/native.yml` build them. An Android release APK builds in this environment.

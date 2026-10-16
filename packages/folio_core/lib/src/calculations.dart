@@ -4,11 +4,14 @@ import 'exchange.dart';
 import 'model.dart';
 import 'money.dart';
 
-DateTime dateOnly(DateTime date) => DateTime.utc(date.year, date.month, date.day);
+DateTime dateOnly(DateTime date) =>
+    DateTime.utc(date.year, date.month, date.day);
 
-int signedAccountAmount(AccountTransaction tx) => tx.type.isCredit ? tx.amount : -tx.amount;
+int signedAccountAmount(AccountTransaction tx) =>
+    tx.type.isCredit ? tx.amount : -tx.amount;
 
-int signedShares(PortfolioTransaction tx) => tx.type.isPurchase ? tx.shares : -tx.shares;
+int signedShares(PortfolioTransaction tx) =>
+    tx.type.isPurchase ? tx.shares : -tx.shares;
 
 /// Balance of [account] including transactions on or before [asOf].
 int accountBalance(Account account, {DateTime? asOf}) {
@@ -54,8 +57,10 @@ Price? priceOn(Security security, DateTime day) {
     if (d.isAfter(limit)) continue;
     if (best == null || dateOnly(best.date).isBefore(d)) best = price;
   }
-  if (security.latest != null && !dateOnly(security.latest!.date).isAfter(limit)) {
-    if (best == null || dateOnly(best.date).isBefore(dateOnly(security.latest!.date))) {
+  if (security.latest != null &&
+      !dateOnly(security.latest!.date).isAfter(limit)) {
+    if (best == null ||
+        dateOnly(best.date).isBefore(dateOnly(security.latest!.date))) {
       best = security.latest;
     }
   }
@@ -79,7 +84,8 @@ List<Holding> holdingsOf(Client client, {DateTime? asOf}) {
         if (tx.securityId != security.uuid) continue;
         if (limit != null && dateOnly(tx.date).isAfter(limit)) continue;
         final delta = signedShares(tx);
-        byPortfolio[portfolio.uuid] = (byPortfolio[portfolio.uuid] ?? 0) + delta;
+        byPortfolio[portfolio.uuid] =
+            (byPortfolio[portfolio.uuid] ?? 0) + delta;
         txs.add(_ShareLot(tx, delta));
       }
     }
@@ -113,16 +119,20 @@ List<Holding> holdingsOf(Client client, {DateTime? asOf}) {
       }
     }
     final quote = priceOn(security, limit ?? DateTime.utc(9999, 12, 31));
-    final market = quote == null || shares == 0 ? (shares == 0 ? 0 : null) : marketValueCents(shares, quote.value);
-    result.add(Holding(
-      security: security,
-      shares: shares,
-      quote: quote?.value,
-      quoteDate: quote?.date,
-      marketValue: shares == 0 ? 0 : market,
-      costBasis: foreign ? null : cost,
-      sharesByPortfolio: byPortfolio,
-    ));
+    final market = quote == null || shares == 0
+        ? (shares == 0 ? 0 : null)
+        : marketValueCents(shares, quote.value);
+    result.add(
+      Holding(
+        security: security,
+        shares: shares,
+        quote: quote?.value,
+        quoteDate: quote?.date,
+        marketValue: shares == 0 ? 0 : market,
+        costBasis: foreign ? null : cost,
+        sharesByPortfolio: byPortfolio,
+      ),
+    );
   }
   return result;
 }
@@ -151,7 +161,11 @@ class DividendTotal {
   final int count;
 }
 
-List<DividendTotal> dividendTotals(Client client, {DateTime? from, DateTime? to}) {
+List<DividendTotal> dividendTotals(
+  Client client, {
+  DateTime? from,
+  DateTime? to,
+}) {
   final fromDay = from == null ? null : dateOnly(from);
   final toDay = to == null ? null : dateOnly(to);
   final byCurrency = <String, DividendTotal>{};
@@ -174,7 +188,8 @@ List<DividendTotal> dividendTotals(Client client, {DateTime? from, DateTime? to}
       );
     }
   }
-  final list = byCurrency.values.toList()..sort((a, b) => a.currency.compareTo(b.currency));
+  final list = byCurrency.values.toList()
+    ..sort((a, b) => a.currency.compareTo(b.currency));
   return list;
 }
 
@@ -233,20 +248,29 @@ class PerformanceSeries {
     return worst;
   }
 
-  /// Calendar days from a peak of the growth index until it is matched again.
+  /// Calendar days of the longest stretch since a previous peak.
+  ///
+  /// Portfolio Performance measures this on the growth index, including the
+  /// day a new peak is made. A series that never falls still reports the
+  /// longest gap between peaks.
   int get maxDrawdownDuration {
     if (points.isEmpty) return 0;
-    var peak = 1.0;
-    var peakDate = points.first.date;
+    var startAt = 0;
+    while (startAt < points.length && points[startAt].value == 0) {
+      startAt++;
+    }
+    if (startAt >= points.length) startAt = points.length - 1;
+    var peak = 1 + points[startAt].accumulated;
+    var peakDate = points[startAt].date;
     var worst = 0;
-    for (final point in points) {
+    for (var i = startAt; i < points.length; i++) {
+      final point = points[i];
+      final span = point.date.difference(peakDate).inDays;
+      if (span > worst) worst = span;
       final index = 1 + point.accumulated;
-      if (index >= peak) {
+      if (index > peak) {
         peak = index;
         peakDate = point.date;
-      } else {
-        final span = point.date.difference(peakDate).inDays;
-        if (span > worst) worst = span;
       }
     }
     return worst;
@@ -268,34 +292,128 @@ class PerformanceSeries {
     return points.last.value - points.first.value - flows;
   }
 
-  /// Annualized standard deviation of the daily simple returns, using a
-  /// calendar year of 365. Weekend days stay in the series, so a flat weekend
-  /// pulls the figure down.
-  double? get volatility => _annualizedDeviation(downsideOnly: false);
+  /// Standard deviation of daily log returns, as Portfolio Performance reports it.
+  ///
+  /// The first day, empty days, and exchange holidays (weekends plus the
+  /// default calendar) are left out. The result is not scaled by √365.
+  double? get volatility => _logDeviation(semi: false);
 
-  /// Annualized downside deviation. Positive days count as zero against a
-  /// target return of zero, and the divisor is the full number of days.
-  double? get semiVolatility => _annualizedDeviation(downsideOnly: true);
+  /// Semi-deviation around the same mean log return. Only days below the mean
+  /// contribute, and the divisor stays the full filtered count.
+  double? get semiVolatility => _logDeviation(semi: true);
 
-  double? _annualizedDeviation({required bool downsideOnly}) {
-    if (points.length < 3) return null;
-    final deltas = points.skip(1).map((point) => point.delta).toList();
-    if (!downsideOnly) {
-      final mean = deltas.fold<double>(0, (sum, value) => sum + value) / deltas.length;
-      var sum = 0.0;
-      for (final value in deltas) {
-        final diff = value - mean;
-        sum += diff * diff;
-      }
-      final daily = math.sqrt(sum / (deltas.length - 1));
-      return daily * math.sqrt(365);
+  double? _logDeviation({required bool semi}) {
+    if (points.length < 2) return null;
+    final logs = <double>[];
+    for (var i = 1; i < points.length; i++) {
+      final point = points[i];
+      final previous = points[i - 1];
+      if (point.value == 0 || previous.value == 0) continue;
+      if (isExchangeHoliday(point.date)) continue;
+      final base = 1 + point.delta;
+      if (base <= 0) continue;
+      logs.add(math.log(base));
     }
-    var sum = 0.0;
-    for (final value in deltas) {
-      if (value < 0) sum += value * value;
+    if (logs.length <= 1) return 0;
+    final mean =
+        logs.fold<double>(0, (sum, value) => sum + value) / logs.length;
+    var standard = 0.0;
+    var below = 0.0;
+    for (final value in logs) {
+      final add = (value - mean) * (value - mean);
+      standard += add;
+      if (value < mean) below += add;
     }
-    return math.sqrt(sum / deltas.length) * math.sqrt(365);
+    final count = logs.length;
+    final temp = semi ? below : standard;
+    return math.sqrt(temp / (count - 1) * count);
   }
+}
+
+/// Weekends and the holidays on Portfolio Performance's default trade calendar.
+bool isExchangeHoliday(DateTime day) {
+  final date = dateOnly(day);
+  if (date.weekday == DateTime.saturday || date.weekday == DateTime.sunday)
+    return true;
+  if (date.month == 1 && date.day == 1) return true;
+  if (date.month == 5 && date.day == 1) return true;
+  if (date.month == 12 && (date.day == 24 || date.day == 25 || date.day == 26))
+    return true;
+  final easter = _easterSunday(date.year);
+  if (date == easter.subtract(const Duration(days: 2))) return true;
+  if (date == easter.add(const Duration(days: 1))) return true;
+  return false;
+}
+
+/// A Portfolio Performance reporting-period code, measured back from [relative].
+///
+/// `L1Y0` is the last year. `T1` is the last trading day on the default
+/// exchange calendar. `D5` is the last five calendar days. Unknown codes
+/// return null and the caller keeps the full history.
+({DateTime start, DateTime end})? reportingWindow(
+  String? code,
+  DateTime relative,
+) {
+  if (code == null || code.isEmpty) return null;
+  final end = dateOnly(relative);
+  final kind = code[0];
+  final rest = code.substring(1);
+  if (kind == 'L') {
+    final yearMark = rest.indexOf('Y');
+    if (yearMark < 0) return null;
+    final years = int.tryParse(rest.substring(0, yearMark));
+    final months = int.tryParse(rest.substring(yearMark + 1));
+    if (years == null || months == null) return null;
+    return (start: _shiftMonths(end, -(years * 12 + months)), end: end);
+  }
+  if (kind == 'D') {
+    final days = int.tryParse(rest);
+    if (days == null) return null;
+    return (start: end.subtract(Duration(days: days)), end: end);
+  }
+  if (kind == 'T') {
+    final days = int.tryParse(rest);
+    if (days == null || days < 0) return null;
+    var start = end;
+    var left = days;
+    while (left > 0) {
+      start = start.subtract(const Duration(days: 1));
+      if (!isExchangeHoliday(start)) left--;
+    }
+    return (start: start, end: end);
+  }
+  return null;
+}
+
+DateTime _shiftMonths(DateTime day, int months) {
+  final total = day.year * 12 + (day.month - 1) + months;
+  final year = total ~/ 12;
+  var monthIndex = total % 12;
+  if (monthIndex < 0) {
+    monthIndex += 12;
+  }
+  final month = monthIndex + 1;
+  final last = DateTime.utc(year, month + 1, 0).day;
+  return DateTime.utc(year, month, day.day > last ? last : day.day);
+}
+
+/// Gregorian computus. The result is Easter Sunday in UTC.
+DateTime _easterSunday(int year) {
+  final a = year % 19;
+  final b = year ~/ 100;
+  final c = year % 100;
+  final d = b ~/ 4;
+  final e = b % 4;
+  final f = (b + 8) ~/ 25;
+  final g = (b - f + 1) ~/ 3;
+  final h = (19 * a + b - d - g + 15) % 30;
+  final i = c ~/ 4;
+  final k = c % 4;
+  final l = (32 + 2 * e + 2 * i - h - k) % 7;
+  final m = (a + 11 * h + 22 * l) ~/ 451;
+  final month = (h + l - 7 * m + 114) ~/ 31;
+  final day = ((h + l - 7 * m + 114) % 31) + 1;
+  return DateTime.utc(year, month, day);
 }
 
 /// True time-weighted rate of return for one currency.
@@ -316,25 +434,48 @@ PerformanceSeries ttwror(
   final warnings = <String>[];
   final bounds = _bounds(client, currency);
   if (bounds == null) {
-    return PerformanceSeries(currency: currency, points: [], warnings: warnings);
+    return PerformanceSeries(
+      currency: currency,
+      points: [],
+      warnings: warnings,
+    );
   }
-  final startDay = dateOnly(start ?? bounds.start.subtract(const Duration(days: 1)));
+  final startDay = dateOnly(
+    start ?? bounds.start.subtract(const Duration(days: 1)),
+  );
   final endDay = dateOnly(end ?? bounds.end);
   if (endDay.isBefore(startDay)) {
-    return PerformanceSeries(currency: currency, points: [], warnings: ['End date is before the start date.']);
+    return PerformanceSeries(
+      currency: currency,
+      points: [],
+      warnings: ['End date is before the start date.'],
+    );
   }
   final days = endDay.difference(startDay).inDays;
   if (days > 20000) {
-    warnings.add('Performance window is longer than 20,000 days and was not calculated.');
-    return PerformanceSeries(currency: currency, points: [], warnings: warnings);
+    warnings.add(
+      'Performance window is longer than 20,000 days and was not calculated.',
+    );
+    return PerformanceSeries(
+      currency: currency,
+      points: [],
+      warnings: warnings,
+    );
   }
 
-  final accounts = client.accounts.where((a) => a.currency == currency).toList();
-  final securities = client.securities.where((s) => s.currency == currency).toList();
-  final ignored = client.securities.where((s) => s.currency != currency).length +
+  final accounts = client.accounts
+      .where((a) => a.currency == currency)
+      .toList();
+  final securities = client.securities
+      .where((s) => s.currency == currency)
+      .toList();
+  final ignored =
+      client.securities.where((s) => s.currency != currency).length +
       client.accounts.where((a) => a.currency != currency).length;
   if (ignored > 0) {
-    warnings.add('$currency performance leaves out holdings and accounts in other currencies.');
+    warnings.add(
+      '$currency performance leaves out holdings and accounts in other currencies.',
+    );
   }
 
   final accountTx = <AccountTransaction>[];
@@ -348,7 +489,8 @@ PerformanceSeries ttwror(
   for (final portfolio in client.portfolios) {
     for (final tx in portfolio.transactions) {
       final security = client.security(tx.securityId);
-      if (security != null && security.currency == currency) portfolioTx.add(tx);
+      if (security != null && security.currency == currency)
+        portfolioTx.add(tx);
     }
   }
   portfolioTx.sort((a, b) => a.date.compareTo(b.date));
@@ -377,24 +519,31 @@ PerformanceSeries ttwror(
     final day = startDay.add(Duration(days: offset));
     var inbound = 0;
     var outbound = 0;
-    while (accountIndex < accountTx.length && !dateOnly(accountTx[accountIndex].date).isAfter(day)) {
+    while (accountIndex < accountTx.length &&
+        !dateOnly(accountTx[accountIndex].date).isAfter(day)) {
       final tx = accountTx[accountIndex++];
       cash += signedAccountAmount(tx);
-      if (!dateOnly(tx.date).isAfter(startDay) || internalTransfers.contains(tx)) continue;
-      if (tx.type == AccountTransactionType.deposit || tx.type == AccountTransactionType.transferIn) {
+      if (!dateOnly(tx.date).isAfter(startDay) ||
+          internalTransfers.contains(tx))
+        continue;
+      if (tx.type == AccountTransactionType.deposit) {
         inbound += tx.amount;
-      } else if (tx.type == AccountTransactionType.removal || tx.type == AccountTransactionType.transferOut) {
+      } else if (tx.type == AccountTransactionType.removal) {
         outbound += tx.amount;
       }
     }
-    while (portfolioIndex < portfolioTx.length && !dateOnly(portfolioTx[portfolioIndex].date).isAfter(day)) {
+    while (portfolioIndex < portfolioTx.length &&
+        !dateOnly(portfolioTx[portfolioIndex].date).isAfter(day)) {
       final tx = portfolioTx[portfolioIndex++];
       if (tx.securityId != null) {
-        shares[tx.securityId!] = (shares[tx.securityId!] ?? 0) + signedShares(tx);
+        shares[tx.securityId!] =
+            (shares[tx.securityId!] ?? 0) + signedShares(tx);
       }
       if (!dateOnly(tx.date).isAfter(startDay)) continue;
-      if (tx.type == PortfolioTransactionType.deliveryInbound) inbound += tx.amount;
-      if (tx.type == PortfolioTransactionType.deliveryOutbound) outbound += tx.amount;
+      if (tx.type == PortfolioTransactionType.deliveryInbound)
+        inbound += tx.amount;
+      if (tx.type == PortfolioTransactionType.deliveryOutbound)
+        outbound += tx.amount;
     }
     for (final cursor in priceCursors) {
       cursor.advanceTo(day);
@@ -411,17 +560,23 @@ PerformanceSeries ttwror(
       }
       accumulated = ((accumulated + 1) * (delta + 1)) - 1;
     }
-    points.add(PerformancePoint(
-      date: day,
-      value: value,
-      delta: delta,
-      accumulated: accumulated,
-      inbound: inbound,
-      outbound: outbound,
-    ));
+    points.add(
+      PerformancePoint(
+        date: day,
+        value: value,
+        delta: delta,
+        accumulated: accumulated,
+        inbound: inbound,
+        outbound: outbound,
+      ),
+    );
     previous = value;
   }
-  return PerformanceSeries(currency: currency, points: points, warnings: warnings);
+  return PerformanceSeries(
+    currency: currency,
+    points: points,
+    warnings: warnings,
+  );
 }
 
 /// Time-weighted return of the whole client in [currency], converting other
@@ -437,17 +592,33 @@ PerformanceSeries ttwrorConverted(
   final warnings = <String>[];
   final bounds = _boundsAny(client);
   if (bounds == null) {
-    return PerformanceSeries(currency: currency, points: [], warnings: warnings);
+    return PerformanceSeries(
+      currency: currency,
+      points: [],
+      warnings: warnings,
+    );
   }
-  final startDay = dateOnly(start ?? bounds.start.subtract(const Duration(days: 1)));
+  final startDay = dateOnly(
+    start ?? bounds.start.subtract(const Duration(days: 1)),
+  );
   final endDay = dateOnly(end ?? bounds.end);
   if (endDay.isBefore(startDay)) {
-    return PerformanceSeries(currency: currency, points: [], warnings: ['End date is before the start date.']);
+    return PerformanceSeries(
+      currency: currency,
+      points: [],
+      warnings: ['End date is before the start date.'],
+    );
   }
   final days = endDay.difference(startDay).inDays;
   if (days > 20000) {
-    warnings.add('Performance window is longer than 20,000 days and was not calculated.');
-    return PerformanceSeries(currency: currency, points: [], warnings: warnings);
+    warnings.add(
+      'Performance window is longer than 20,000 days and was not calculated.',
+    );
+    return PerformanceSeries(
+      currency: currency,
+      points: [],
+      warnings: warnings,
+    );
   }
 
   final missing = <String>{};
@@ -498,29 +669,37 @@ PerformanceSeries ttwrorConverted(
     final day = startDay.add(Duration(days: offset));
     var inbound = 0;
     var outbound = 0;
-    while (accountIndex < accountTx.length && !dateOnly(accountTx[accountIndex].date).isAfter(day)) {
+    while (accountIndex < accountTx.length &&
+        !dateOnly(accountTx[accountIndex].date).isAfter(day)) {
       final tx = accountTx[accountIndex++];
       cash[tx.currency] = (cash[tx.currency] ?? 0) + signedAccountAmount(tx);
-      if (!dateOnly(tx.date).isAfter(startDay) || internalTransfers.contains(tx)) continue;
+      if (!dateOnly(tx.date).isAfter(startDay) ||
+          internalTransfers.contains(tx))
+        continue;
       final flow = money(tx.amount, tx.currency, day);
       if (flow == null) continue;
-      if (tx.type == AccountTransactionType.deposit || tx.type == AccountTransactionType.transferIn) {
+      if (tx.type == AccountTransactionType.deposit) {
         inbound += flow;
-      } else if (tx.type == AccountTransactionType.removal || tx.type == AccountTransactionType.transferOut) {
+      } else if (tx.type == AccountTransactionType.removal) {
         outbound += flow;
       }
     }
-    while (portfolioIndex < portfolioTx.length && !dateOnly(portfolioTx[portfolioIndex].date).isAfter(day)) {
+    while (portfolioIndex < portfolioTx.length &&
+        !dateOnly(portfolioTx[portfolioIndex].date).isAfter(day)) {
       final tx = portfolioTx[portfolioIndex++];
       if (tx.securityId != null) {
-        shares[tx.securityId!] = (shares[tx.securityId!] ?? 0) + signedShares(tx);
+        shares[tx.securityId!] =
+            (shares[tx.securityId!] ?? 0) + signedShares(tx);
       }
       if (!dateOnly(tx.date).isAfter(startDay)) continue;
-      if (tx.type == PortfolioTransactionType.deliveryInbound || tx.type == PortfolioTransactionType.deliveryOutbound) {
+      if (tx.type == PortfolioTransactionType.deliveryInbound ||
+          tx.type == PortfolioTransactionType.deliveryOutbound) {
         final flow = money(tx.amount, tx.currency, day);
         if (flow == null) continue;
-        if (tx.type == PortfolioTransactionType.deliveryInbound) inbound += flow;
-        if (tx.type == PortfolioTransactionType.deliveryOutbound) outbound += flow;
+        if (tx.type == PortfolioTransactionType.deliveryInbound)
+          inbound += flow;
+        if (tx.type == PortfolioTransactionType.deliveryOutbound)
+          outbound += flow;
       }
     }
     for (final cursor in priceCursors) {
@@ -536,21 +715,29 @@ PerformanceSeries ttwrorConverted(
       }
       accumulated = ((accumulated + 1) * (delta + 1)) - 1;
     }
-    points.add(PerformancePoint(
-      date: day,
-      value: value,
-      delta: delta,
-      accumulated: accumulated,
-      inbound: inbound,
-      outbound: outbound,
-    ));
+    points.add(
+      PerformancePoint(
+        date: day,
+        value: value,
+        delta: delta,
+        accumulated: accumulated,
+        inbound: inbound,
+        outbound: outbound,
+      ),
+    );
     previous = value;
   }
   if (missing.isNotEmpty) {
     final codes = missing.toList()..sort();
-    warnings.add('${codes.join(', ')} ${codes.length == 1 ? 'has' : 'have'} no euro rate, so ${codes.length == 1 ? 'it is' : 'they are'} left out of the $currency total.');
+    warnings.add(
+      '${codes.join(', ')} ${codes.length == 1 ? 'has' : 'have'} no euro rate, so ${codes.length == 1 ? 'it is' : 'they are'} left out of the $currency total.',
+    );
   }
-  return PerformanceSeries(currency: currency, points: points, warnings: warnings);
+  return PerformanceSeries(
+    currency: currency,
+    points: points,
+    warnings: warnings,
+  );
 }
 
 _Span? _boundsAny(Client client) {
@@ -583,7 +770,12 @@ _Span? _boundsAny(Client client) {
 }
 
 /// Cash plus holdings, marked in [currency] with [rates].
-int? portfolioTotal(Client client, ExchangeRates rates, {required String currency, DateTime? asOf}) {
+int? portfolioTotal(
+  Client client,
+  ExchangeRates rates, {
+  required String currency,
+  DateTime? asOf,
+}) {
   final day = dateOnly(asOf ?? DateTime.utc(9999, 12, 31));
   var total = 0;
   var missing = false;
@@ -601,7 +793,12 @@ int? portfolioTotal(Client client, ExchangeRates rates, {required String currenc
     final value = holding.marketValue;
     if (value == null || value == 0) continue;
     final on = holding.quoteDate ?? day;
-    final converted = rates.convert(value, holding.security.currency, currency, on);
+    final converted = rates.convert(
+      value,
+      holding.security.currency,
+      currency,
+      on,
+    );
     if (converted == null) {
       missing = true;
       continue;
@@ -614,12 +811,21 @@ int? portfolioTotal(Client client, ExchangeRates rates, {required String currenc
 
 /// Transfers between two accounts of the same currency are internal. A transfer
 /// whose other leg is in a different currency stays an external flow.
-Set<AccountTransaction> _matchedTransfers(List<AccountTransaction> transactions) {
-  final inbound = transactions.where((tx) => tx.type == AccountTransactionType.transferIn).toList();
+Set<AccountTransaction> _matchedTransfers(
+  List<AccountTransaction> transactions,
+) {
+  final inbound = transactions
+      .where((tx) => tx.type == AccountTransactionType.transferIn)
+      .toList();
   final internal = <AccountTransaction>{};
-  for (final outbound in transactions.where((tx) => tx.type == AccountTransactionType.transferOut)) {
+  for (final outbound in transactions.where(
+    (tx) => tx.type == AccountTransactionType.transferOut,
+  )) {
     final index = inbound.indexWhere(
-      (tx) => !internal.contains(tx) && tx.amount == outbound.amount && dateOnly(tx.date) == dateOnly(outbound.date),
+      (tx) =>
+          !internal.contains(tx) &&
+          tx.amount == outbound.amount &&
+          dateOnly(tx.date) == dateOnly(outbound.date),
     );
     if (index >= 0) {
       internal.add(outbound);
@@ -649,7 +855,9 @@ _Span? _bounds(Client client, String currency) {
       consider(tx.date);
     }
   }
-  for (final security in client.securities.where((s) => s.currency == currency)) {
+  for (final security in client.securities.where(
+    (s) => s.currency == currency,
+  )) {
     for (final price in security.prices) {
       consider(price.date);
     }
@@ -680,7 +888,8 @@ class _PriceCursor {
   Price? current;
 
   void advanceTo(DateTime day) {
-    while (index < prices.length && !dateOnly(prices[index].date).isAfter(day)) {
+    while (index < prices.length &&
+        !dateOnly(prices[index].date).isAfter(day)) {
       current = prices[index];
       index++;
     }
@@ -699,7 +908,9 @@ List<PerformanceSeries> performanceSeries(Client client) {
   for (final currency in currencies) {
     final perf = ttwror(client, currency: currency);
     if (perf.points.isEmpty) continue;
-    final moved = perf.points.any((p) => p.value != 0 || p.inbound != 0 || p.outbound != 0);
+    final moved = perf.points.any(
+      (p) => p.value != 0 || p.inbound != 0 || p.outbound != 0,
+    );
     if (moved) series.add(perf);
   }
   series.sort((a, b) {
@@ -752,8 +963,15 @@ double? portfolioIrr(Client client, {required String currency, DateTime? end}) {
   return irrOfSeries(ttwror(client, currency: currency, end: end));
 }
 
-double? portfolioIrrConverted(Client client, ExchangeRates rates, {required String currency, DateTime? end}) {
-  return irrOfSeries(ttwrorConverted(client, rates, currency: currency, end: end));
+double? portfolioIrrConverted(
+  Client client,
+  ExchangeRates rates, {
+  required String currency,
+  DateTime? end,
+}) {
+  return irrOfSeries(
+    ttwrorConverted(client, rates, currency: currency, end: end),
+  );
 }
 
 double? irrOfSeries(PerformanceSeries series) {
@@ -784,7 +1002,13 @@ double? irrOfSeries(PerformanceSeries series) {
 
 int _sign(double v) => v > 0 ? 1 : (v < 0 ? -1 : 0);
 
-double _halve(double Function(double) f, double left, double right, double fLeft, double fRight) {
+double _halve(
+  double Function(double) f,
+  double left,
+  double right,
+  double fLeft,
+  double fRight,
+) {
   if (_sign(fLeft) == _sign(fRight)) {
     throw StateError('IRR interval endpoints must have different signs');
   }

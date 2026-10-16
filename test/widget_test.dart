@@ -87,6 +87,8 @@ void main() {
     await tester.tap(find.text('Taxonomy cases'));
     await tester.pumpAndSettle();
 
+    await tester.ensureVisible(find.text('Structure'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Structure'));
     await tester.pumpAndSettle();
     expect(find.text('Classifications'), findsOneWidget);
@@ -102,8 +104,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Dashboard'), findsWidgets);
-    expect(find.text('Custom attributes'), findsOneWidget);
     expect(find.textContaining('TTWROR'), findsWidgets);
+    await tester.scrollUntilVisible(find.text('Custom attributes'), 400);
+    expect(find.text('Custom attributes'), findsOneWidget);
     expect(find.textContaining('Gesamtkostenquote'), findsOneWidget);
   });
 

@@ -8,7 +8,9 @@
 library;
 
 export 'src/activity.dart';
+export 'src/attributes.dart';
 export 'src/calculations.dart';
+export 'src/crypto.dart';
 export 'src/csv_import.dart';
 export 'src/exchange.dart';
 export 'src/gains.dart';
@@ -19,4 +21,5 @@ export 'src/money.dart';
 export 'src/plans.dart';
 export 'src/proto_export.dart';
 export 'src/quotes.dart';
+export 'src/statement.dart';
 export 'src/xml_export.dart';

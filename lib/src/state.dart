@@ -37,7 +37,7 @@ class Session {
     );
   }
 
-  GainReport get gains => _gains ??= gainReport(client);
+  GainReport get gains => _gains ??= gainReport(client, rates: rates);
 
   int? totalInBase({DateTime? asOf}) =>
       portfolioTotal(client, rates, currency: client.baseCurrency, asOf: asOf);
@@ -104,8 +104,16 @@ class SessionController extends AsyncNotifier<Session> {
     );
   }
 
-  Future<void> openBytes(List<int> bytes, {required String label}) async {
-    final imported = importPortfolioBytes(bytes, name: label);
+  Future<void> openBytes(
+    List<int> bytes, {
+    required String label,
+    String? password,
+  }) async {
+    final imported = importPortfolioBytes(
+      bytes,
+      name: label,
+      password: password,
+    );
     final session = Session(
       client: imported.client,
       label: label,
