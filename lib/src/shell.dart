@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 
 import 'feeds.dart';
 import 'record.dart';
+import 'reports_view.dart';
 import 'state.dart';
 import 'store.dart';
 import 'views.dart';
@@ -27,9 +28,13 @@ class _FolioShellState extends ConsumerState<FolioShell> {
   static const _sections = [
     ('overview', 'Overview', Icons.insights_outlined),
     ('holdings', 'Holdings', Icons.pie_chart_outline),
+    ('assets', 'Assets', Icons.account_balance_outlined),
+    ('allocation', 'Allocation', Icons.donut_large_outlined),
+    ('payments', 'Payments', Icons.calendar_month_outlined),
     ('activity', 'Activity', Icons.receipt_long_outlined),
     ('accounts', 'Accounts', Icons.account_balance_wallet_outlined),
     ('securities', 'Securities', Icons.candlestick_chart_outlined),
+    ('prices', 'Prices', Icons.edit_note_outlined),
     ('structure', 'Structure', Icons.account_tree_outlined),
   ];
 
@@ -56,9 +61,17 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         data: (session) {
           final body = switch (_section) {
             'holdings' => HoldingsView(session: session),
+            'assets' => AssetsView(session: session),
+            'allocation' => AllocationView(session: session),
+            'payments' => PaymentsView(session: session),
             'activity' => ActivityView(session: session),
             'accounts' => AccountsView(session: session),
             'securities' => SecuritiesView(session: session),
+            'prices' => PricesView(
+              session: session,
+              onChange: (change) =>
+                  ref.read(sessionProvider.notifier).mutate(change),
+            ),
             'structure' => StructureView(
               session: session,
               onBookPlans: _bookPlans,

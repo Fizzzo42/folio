@@ -127,6 +127,26 @@ Price setQuote(
   return price;
 }
 
+/// Removes the historic quote on [date]. A newer separate latest quote is kept.
+void removeQuote(Client client, Security security, DateTime date) {
+  final day = dateOnly(date);
+  final before = security.prices.length;
+  security.prices.removeWhere((price) => dateOnly(price.date) == day);
+  if (security.prices.length == before) {
+    throw LedgerException('No price is stored on that date.');
+  }
+  Price? newest;
+  for (final price in security.prices) {
+    if (newest == null || dateOnly(price.date).isAfter(dateOnly(newest.date))) {
+      newest = price;
+    }
+  }
+  final latest = security.latest;
+  if (latest == null || !dateOnly(latest.date).isAfter(day)) {
+    security.latest = newest;
+  }
+}
+
 AccountTransaction addCashTransaction(
   Client client, {
   required Account account,

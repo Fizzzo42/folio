@@ -15,7 +15,9 @@ void main() {
     await tester.pumpWidget(const FolioApp());
     // The ECB history is large enough that the test binding only finishes
     // reading it on the real event loop.
-    await tester.runAsync(() => Future<void>.delayed(const Duration(seconds: 8)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(seconds: 8)),
+    );
     await tester.pumpAndSettle();
   }
 
@@ -48,6 +50,21 @@ void main() {
     await tester.pump();
     expect(find.textContaining('APPLE'), findsWidgets);
     expect(find.textContaining('BASF'), findsNothing);
+
+    await tester.tap(find.text('Assets'));
+    await tester.pumpAndSettle();
+    expect(find.text('Statement of assets'), findsOneWidget);
+    expect(find.text('Cash Account 1'), findsOneWidget);
+
+    await tester.tap(find.text('Payments'));
+    await tester.pumpAndSettle();
+    expect(find.text('Payments'), findsWidgets);
+    expect(find.text('Dividends'), findsOneWidget);
+
+    await tester.tap(find.text('Prices'));
+    await tester.pumpAndSettle();
+    expect(find.text('Historical prices'), findsOneWidget);
+    expect(find.text('Save price'), findsOneWidget);
   });
 
   testWidgets('a recorded deposit increases the cash balance', (tester) async {
@@ -93,6 +110,13 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Classifications'), findsOneWidget);
     expect(find.textContaining('case_1'), findsWidgets);
+
+    await tester.ensureVisible(find.text('Allocation'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Allocation'));
+    await tester.pumpAndSettle();
+    expect(find.text('Rebalancing'), findsOneWidget);
+    expect(find.text('Difference'), findsOneWidget);
   });
 
   testWidgets('structure lists the sample dashboard and custom attributes', (

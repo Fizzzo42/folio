@@ -22,5 +22,6 @@ export 'src/pdf_import.dart';
 export 'src/plans.dart';
 export 'src/proto_export.dart';
 export 'src/quotes.dart';
+export 'src/reports.dart';
 export 'src/statement.dart';
 export 'src/xml_export.dart';
