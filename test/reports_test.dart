@@ -4,6 +4,42 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:folio_core/folio_core.dart';
 
 void main() {
+  test('a cash transfer moves the balance and leaves the total unchanged', () {
+    final client = Client();
+    final checking = addAccount(client, name: 'Checking', currency: 'EUR');
+    final savings = addAccount(client, name: 'Savings', currency: 'EUR');
+    addCashTransaction(
+      client,
+      account: checking,
+      type: AccountTransactionType.deposit,
+      date: DateTime.utc(2020, 1, 1),
+      amount: 10000,
+    );
+    addAccountTransfer(
+      client,
+      source: checking,
+      target: savings,
+      date: DateTime.utc(2020, 1, 2),
+      amount: 4000,
+    );
+    expect(accountBalance(checking), 6000);
+    expect(accountBalance(savings), 4000);
+    expect(
+      portfolioTotal(client, ExchangeRates.empty(), currency: 'EUR'),
+      10000,
+    );
+    expect(
+      () => addAccountTransfer(
+        client,
+        source: checking,
+        target: checking,
+        date: DateTime.utc(2020, 1, 3),
+        amount: 1,
+      ),
+      throwsA(isA<LedgerException>()),
+    );
+  });
+
   test('statement of assets matches the snapshot total and cash line', () {
     final client = _import('client_performance_snapshot.xml').client;
     final rates = ExchangeRates.empty();

@@ -216,6 +216,53 @@ AccountTransaction addCashTransaction(
   return tx;
 }
 
+/// Moves cash from [source] to [target]. Both accounts use the same currency.
+///
+/// The two legs share the date and amount, so performance math treats them as
+/// one internal transfer.
+void addAccountTransfer(
+  Client client, {
+  required Account source,
+  required Account target,
+  required DateTime date,
+  required int amount,
+  String? note,
+}) {
+  if (source.uuid == target.uuid) {
+    throw LedgerException('Choose two different accounts.');
+  }
+  if (source.currency != target.currency) {
+    throw LedgerException(
+      'A cash transfer needs both accounts in ${source.currency}.',
+    );
+  }
+  if (amount <= 0) throw LedgerException('Amount must be greater than zero.');
+  final day = dateOnly(date);
+  final text = _blank(note);
+  source.transactions.add(
+    AccountTransaction(
+      uuid: newId(),
+      date: day,
+      currency: source.currency,
+      amount: amount,
+      type: AccountTransactionType.transferOut,
+      note: text,
+    ),
+  );
+  target.transactions.add(
+    AccountTransaction(
+      uuid: newId(),
+      date: day,
+      currency: target.currency,
+      amount: amount,
+      type: AccountTransactionType.transferIn,
+      note: text,
+    ),
+  );
+  source.transactions.sort((a, b) => a.date.compareTo(b.date));
+  target.transactions.sort((a, b) => a.date.compareTo(b.date));
+}
+
 /// Records a buy or sell on both the securities account and the cash account.
 void addTrade(
   Client client, {
