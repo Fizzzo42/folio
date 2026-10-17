@@ -77,6 +77,71 @@ List<Price> parseAlphaVantageDaily(String body) {
   return prices;
 }
 
+/// Kraken public OHLC. Each row is time, open, high, low, close, vwap, volume, count.
+/// A non-empty `error` array, or a close of zero, is left out. No API key.
+List<Price> parseKrakenOhlc(String body) {
+  final decoded = jsonDecode(body);
+  if (decoded is! Map) return const [];
+  final errors = decoded['error'];
+  if (errors is List && errors.isNotEmpty) return const [];
+  final result = decoded['result'];
+  if (result is! Map) return const [];
+  List<dynamic>? rows;
+  for (final entry in result.entries) {
+    if (entry.key == 'last') continue;
+    if (entry.value is List) {
+      rows = entry.value as List;
+      break;
+    }
+  }
+  if (rows == null) return const [];
+  final prices = <Price>[];
+  for (final row in rows) {
+    if (row is! List || row.length < 5) continue;
+    final stamp = num.tryParse(row[0].toString());
+    final close = num.tryParse(row[4].toString());
+    if (stamp == null || close == null || close <= 0) continue;
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      stamp.toInt() * 1000,
+      isUtc: true,
+    );
+    prices.add(
+      Price(
+        date: DateTime.utc(date.year, date.month, date.day),
+        value: parseScaled(close.toString(), quoteScale),
+      ),
+    );
+  }
+  prices.sort((a, b) => a.date.compareTo(b.date));
+  return prices;
+}
+
+/// Binance daily klines. Each row starts with the open time in milliseconds
+/// and the close at index 4. No API key.
+List<Price> parseBinanceKlines(String body) {
+  final decoded = jsonDecode(body);
+  if (decoded is! List) return const [];
+  final prices = <Price>[];
+  for (final row in decoded) {
+    if (row is! List || row.length < 5) continue;
+    final stamp = num.tryParse(row[0].toString());
+    final close = num.tryParse(row[4].toString());
+    if (stamp == null || close == null || close <= 0) continue;
+    final date = DateTime.fromMillisecondsSinceEpoch(
+      stamp.toInt(),
+      isUtc: true,
+    );
+    prices.add(
+      Price(
+        date: DateTime.utc(date.year, date.month, date.day),
+        value: parseScaled(close.toString(), quoteScale),
+      ),
+    );
+  }
+  prices.sort((a, b) => a.date.compareTo(b.date));
+  return prices;
+}
+
 /// CoinGecko market chart `prices` pairs of millisecond timestamp and price. No API key.
 List<Price> parseCoinGeckoChart(String body) {
   final decoded = jsonDecode(body);

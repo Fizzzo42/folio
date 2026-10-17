@@ -23,14 +23,26 @@ class QuoteKeys {
   bool get hasAlphaVantage => alphaVantage.trim().isNotEmpty;
 }
 
-/// Tries Yahoo Finance, Stooq, then CoinGecko for a known crypto ticker.
-/// Finnhub and Alpha Vantage run only when [keys] holds a token.
-/// Returns null when no source answers with a close.
+/// Tries the security's own feed when it is Kraken or Binance, then Yahoo
+/// Finance, Stooq, and CoinGecko for a known crypto ticker. A ticker with a
+/// slash is also asked of Kraken, and a ticker ending in USDT, USDC, or BUSD
+/// is asked of Binance. Finnhub and Alpha Vantage run only when [keys] holds
+/// a token. Returns null when no source answers with a close.
 Future<QuoteFetch?> fetchQuotes(
   http.Client client,
   Security security, {
   QuoteKeys keys = const QuoteKeys(),
 }) async {
+  final ticker = security.tickerSymbol?.trim();
+  final feed = security.feed?.trim().toUpperCase();
+  if (ticker != null && ticker.isNotEmpty && feed == 'KRAKEN') {
+    final prices = await _kraken(client, ticker);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'KRAKEN');
+  }
+  if (ticker != null && ticker.isNotEmpty && feed == 'BINANCE') {
+    final prices = await _binance(client, ticker);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'BINANCE');
+  }
   for (final symbol in yahooSymbols(security)) {
     final prices = await _yahoo(client, symbol);
     if (prices.isNotEmpty) return QuoteFetch(prices, 'YAHOO');
@@ -44,7 +56,21 @@ Future<QuoteFetch?> fetchQuotes(
     final prices = await _coinGecko(client, coin, security.currency);
     if (prices.isNotEmpty) return QuoteFetch(prices, 'COINGECKO');
   }
-  final ticker = security.tickerSymbol?.trim();
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      feed != 'KRAKEN' &&
+      ticker.contains('/')) {
+    final prices = await _kraken(client, ticker);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'KRAKEN');
+  }
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      feed != 'BINANCE' &&
+      RegExp(r'(USDT|USDC|BUSD)$').hasMatch(ticker.toUpperCase()) &&
+      !ticker.contains('.')) {
+    final prices = await _binance(client, ticker);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'BINANCE');
+  }
   if (ticker != null && ticker.isNotEmpty && keys.hasFinnhub) {
     final prices = await _finnhub(client, ticker, keys.finnhub.trim());
     if (prices.isNotEmpty) return QuoteFetch(prices, 'FINNHUB');
@@ -148,6 +174,36 @@ Future<List<Price>> _alphaVantage(
         .timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) return const [];
     return parseAlphaVantageDaily(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _kraken(http.Client client, String pair) async {
+  try {
+    final uri = Uri.parse(
+      'https://api.kraken.com/0/public/OHLC?pair=${Uri.encodeComponent(pair)}&interval=1440',
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) return const [];
+    return parseKrakenOhlc(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _binance(http.Client client, String symbol) async {
+  try {
+    final uri = Uri.parse(
+      'https://api.binance.com/api/v3/klines?symbol=${Uri.encodeComponent(symbol)}&interval=1d&limit=1000',
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) return const [];
+    return parseBinanceKlines(response.body);
   } catch (_) {
     return const [];
   }

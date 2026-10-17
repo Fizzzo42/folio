@@ -610,6 +610,20 @@ void main() {
     expect(alpha.single.value, parseScaled('46.425', quoteScale));
     final gecko = parseCoinGeckoChart('{"prices":[[${stamp * 1000},46.425]]}');
     expect(gecko.single.value, parseScaled('46.425', quoteScale));
+    final kraken = parseKrakenOhlc(
+      '{"error":[],"result":{"XXBTZEUR":[[$stamp,"1","2","1","46.425","1","3",1]],"last":$stamp}}',
+    );
+    expect(kraken.single.date, DateTime.utc(2024, 1, 2));
+    expect(kraken.single.value, parseScaled('46.425', quoteScale));
+    expect(parseKrakenOhlc('{"error":["EGeneral"],"result":{}}'), isEmpty);
+    final binance = parseBinanceKlines(
+      '[[${stamp * 1000},"1","2","1","46.425","10"]]',
+    );
+    expect(binance.single.value, parseScaled('46.425', quoteScale));
+    expect(
+      parseBinanceKlines('[[${stamp * 1000},"1","2","1","0","10"]]'),
+      isEmpty,
+    );
     expect(
       coinGeckoId(
         Security(
