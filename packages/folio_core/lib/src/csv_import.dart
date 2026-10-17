@@ -1,3 +1,4 @@
+import 'calculations.dart';
 import 'ledger.dart';
 import 'model.dart';
 import 'money.dart';
@@ -19,14 +20,29 @@ class CsvImportException implements Exception {
 /// (`datetime;date;type;symbol;…`) is read as well. An XTB cash-operations
 /// export (`Account number` / `Cash Operations`, 8 or 10 columns) is read
 /// too. Its currency is the `EUR_` prefix of [name], or the ledger currency.
+/// Portfolio Performance’s securities, portfolio-transaction, and historical
+/// quote files are read from their English or German headers. A file with no
+/// header uses [format] and the column order of those extractors.
 ///
 /// Dates are `yyyy-mm-dd` or `dd.mm.yyyy`. Amounts are the cash that moved.
 /// A leading minus is the sign Portfolio Performance writes for a debit; the
 /// booked amount is the absolute value. Fees and taxes are recorded on the
 /// transaction and are not added on top of the amount. Securities are matched
 /// by ISIN, then ticker. A sale is booked even when the shares are not held yet.
-void importBrokerCsv(Client client, String csv, {String? name}) {
+/// Portfolio Performance CSV import that has no header row.
+enum PpCsvFormat { securities, portfolioTransactions, prices }
+
+void importBrokerCsv(
+  Client client,
+  String csv, {
+  String? name,
+  PpCsvFormat? format,
+}) {
   final body = csv.startsWith('\uFEFF') ? csv.substring(1) : csv;
+  if (format != null) {
+    _importPortfolioPerformance(client, body, format);
+    return;
+  }
   if (_isXtb(body)) {
     _importXtb(client, body, name: name);
     return;
@@ -38,6 +54,22 @@ void importBrokerCsv(Client client, String csv, {String? name}) {
   final header = rows.first.map((cell) => cell.trim().toLowerCase()).toList();
   if (header.contains('datetime') && header.contains('asset_class')) {
     _importTradeRepublic(client, rows, header);
+    return;
+  }
+  if (_isPpSecurityHeader(header)) {
+    _importPortfolioPerformance(client, body, PpCsvFormat.securities);
+    return;
+  }
+  if (_isPpPriceHeader(header)) {
+    _importPortfolioPerformance(client, body, PpCsvFormat.prices);
+    return;
+  }
+  if (_isPpPortfolioHeader(header)) {
+    _importPortfolioPerformance(
+      client,
+      body,
+      PpCsvFormat.portfolioTransactions,
+    );
     return;
   }
   int column(List<String> names) {
@@ -233,6 +265,13 @@ Account _account(Client client, String name, String currency) {
     name: wanted.isEmpty ? 'CSV $currency' : wanted,
     currency: currency,
   );
+}
+
+Portfolio _namedPortfolio(Client client, String name) {
+  for (final portfolio in client.portfolios) {
+    if (portfolio.name == name) return portfolio;
+  }
+  return addPortfolio(client, name: name);
 }
 
 Portfolio _portfolio(Client client, String name, Account account) {
@@ -806,6 +845,957 @@ String _xtbCurrency(Client client, String? name) {
         ).firstMatch(file);
   if (match != null) return match.group(1)!.toUpperCase();
   return client.baseCurrency;
+}
+
+bool _headerHas(List<String> header, List<String> names) {
+  for (final name in names) {
+    if (header.contains(name)) return true;
+  }
+  return false;
+}
+
+int _headerAt(List<String> header, List<String> names) {
+  var at = -1;
+  for (final name in names) {
+    final index = header.indexOf(name);
+    if (index >= 0 && (at < 0 || index < at)) at = index;
+  }
+  return at;
+}
+
+bool _isPpSecurityHeader(List<String> header) {
+  final identity = _headerHas(header, const [
+    'isin',
+    'wkn',
+    'ticker symbol',
+    'ticker-symbol',
+    'security name',
+    'wertpapiername',
+  ]);
+  final shares = _headerHas(header, const ['shares', 'stück', 'stueck']);
+  final value = _headerHas(header, const ['value', 'wert', 'amount', 'betrag']);
+  final type = _headerHas(header, const ['type', 'typ']);
+  return identity && !shares && !value && !type;
+}
+
+bool _isPpPriceHeader(List<String> header) {
+  final date = _headerHas(header, const [
+    'date',
+    'datum',
+    'date of quote',
+    'kursdatum',
+  ]);
+  final quote = _headerHas(header, const [
+    'quote',
+    'kurs',
+    'schluss',
+    'schlusskurs',
+    'close',
+  ]);
+  final other = _headerHas(header, const [
+    'isin',
+    'type',
+    'typ',
+    'shares',
+    'stück',
+    'value',
+    'wert',
+  ]);
+  return date && quote && !other;
+}
+
+bool _isPpPortfolioHeader(List<String> header) {
+  final shares = _headerHas(header, const ['shares', 'stück', 'stueck']);
+  final value = _headerHas(header, const ['value', 'wert']);
+  final date = _headerHas(header, const ['date', 'datum']);
+  if (!shares || !value || !date) return false;
+  if (_headerHas(header, const [
+    'time',
+    'uhrzeit',
+    'securities account',
+    'offset securities account',
+    'gegendepot',
+    'cash account',
+  ])) {
+    return true;
+  }
+  final typeAt = _headerAt(header, const ['type', 'typ']);
+  if (typeAt < 0) return true;
+  final identityAt = _headerAt(header, const [
+    'isin',
+    'ticker symbol',
+    'ticker-symbol',
+    'security name',
+    'wertpapiername',
+    'wkn',
+  ]);
+  return identityAt >= 0 && identityAt < typeAt;
+}
+
+void _importPortfolioPerformance(
+  Client client,
+  String csv,
+  PpCsvFormat format,
+) {
+  final parsed = _rows(
+    csv,
+    _delimiter(csv),
+  ).where((row) => row.any((cell) => cell.trim().isNotEmpty)).toList();
+  if (parsed.isEmpty) {
+    throw CsvImportException('The CSV has no rows.');
+  }
+  final columns = _ppColumns(parsed.first, format);
+  final rows = columns == null ? parsed : parsed.skip(1).toList();
+  final fields = columns ?? _ppPositions(format);
+  switch (format) {
+    case PpCsvFormat.securities:
+      _importPpSecurities(client, rows, fields);
+    case PpCsvFormat.portfolioTransactions:
+      _importPpPortfolio(client, rows, fields);
+    case PpCsvFormat.prices:
+      _importPpPrices(client, rows, fields);
+  }
+}
+
+bool _looksLikeHeader(List<String> header, Map<String, String> known) {
+  final labels = header.where(known.containsKey).length;
+  if (labels == 0) return false;
+  final isin = RegExp(r'^[A-Z]{2}[A-Z0-9]{9}\d$');
+  final date = RegExp(r'^\d{4}-\d{2}-\d{2}|^\d{2}\.\d{2}\.\d{4}');
+  if (header.any(
+    (cell) => isin.hasMatch(cell.toUpperCase()) || date.hasMatch(cell.trim()),
+  )) {
+    return false;
+  }
+  return labels >= 2 || (header.isNotEmpty && known.containsKey(header.first));
+}
+
+Map<String, int>? _ppColumns(List<String> row, PpCsvFormat format) {
+  final header = row.map((cell) => cell.trim().toLowerCase()).toList();
+  final known = switch (format) {
+    PpCsvFormat.securities => _securityLabels,
+    PpCsvFormat.portfolioTransactions => _portfolioLabels,
+    PpCsvFormat.prices => _priceLabels,
+  };
+  if (!_looksLikeHeader(header, known)) return null;
+  final columns = <String, int>{};
+  for (var i = 0; i < header.length; i++) {
+    final field = known[header[i]];
+    if (field != null) columns[field] = i;
+  }
+  return columns;
+}
+
+Map<String, int> _ppPositions(PpCsvFormat format) {
+  final names = switch (format) {
+    PpCsvFormat.securities => const [
+      'isin',
+      'wkn',
+      'ticker',
+      'name',
+      'currency',
+      'note',
+      'date',
+      'quote',
+    ],
+    PpCsvFormat.portfolioTransactions => const [
+      'date',
+      'time',
+      'isin',
+      'ticker',
+      'wkn',
+      'name',
+      'value',
+      'currency',
+      'fees',
+      'taxes',
+      'gross',
+      'grossCurrency',
+      'rate',
+      'shares',
+      'type',
+      'note',
+      'account',
+      'portfolio',
+      'portfolio2',
+    ],
+    PpCsvFormat.prices => const ['date', 'quote'],
+  };
+  return {for (var i = 0; i < names.length; i++) names[i]: i};
+}
+
+const _securityLabels = {
+  'isin': 'isin',
+  'wkn': 'wkn',
+  'ticker symbol': 'ticker',
+  'ticker-symbol': 'ticker',
+  'security name': 'name',
+  'wertpapiername': 'name',
+  'currency': 'currency',
+  'währung': 'currency',
+  'waehrung': 'currency',
+  'note': 'note',
+  'notiz': 'note',
+  'date of quote': 'date',
+  'kursdatum': 'date',
+  'quote': 'quote',
+  'kurs': 'quote',
+  'schluss': 'quote',
+  'schlusskurs': 'quote',
+  'close': 'quote',
+};
+
+const _portfolioLabels = {
+  'date': 'date',
+  'datum': 'date',
+  'time': 'time',
+  'uhrzeit': 'time',
+  'isin': 'isin',
+  'ticker symbol': 'ticker',
+  'ticker-symbol': 'ticker',
+  'wkn': 'wkn',
+  'security name': 'name',
+  'wertpapiername': 'name',
+  'value': 'value',
+  'wert': 'value',
+  'transaction currency': 'currency',
+  'buchungswährung': 'currency',
+  'buchungswaehrung': 'currency',
+  'fees': 'fees',
+  'gebühren': 'fees',
+  'gebuehren': 'fees',
+  'taxes': 'taxes',
+  'steuern': 'taxes',
+  'gross amount': 'gross',
+  'bruttobetrag': 'gross',
+  'currency gross amount': 'grossCurrency',
+  'währung bruttobetrag': 'grossCurrency',
+  'waehrung bruttobetrag': 'grossCurrency',
+  'exchange rate': 'rate',
+  'wechselkurs': 'rate',
+  'shares': 'shares',
+  'stück': 'shares',
+  'stueck': 'shares',
+  'type': 'type',
+  'typ': 'type',
+  'note': 'note',
+  'notiz': 'note',
+  'cash account': 'account',
+  'konto': 'account',
+  'securities account': 'portfolio',
+  'depot': 'portfolio',
+  'offset securities account': 'portfolio2',
+  'gegendepot': 'portfolio2',
+};
+
+const _priceLabels = {
+  'date': 'date',
+  'datum': 'date',
+  'date of quote': 'date',
+  'kursdatum': 'date',
+  'quote': 'quote',
+  'kurs': 'quote',
+  'schluss': 'quote',
+  'schlusskurs': 'quote',
+  'close': 'quote',
+};
+
+String _field(List<String> row, Map<String, int> columns, String name) {
+  final index = columns[name];
+  if (index == null || index < 0 || index >= row.length) return '';
+  return row[index].trim();
+}
+
+String? _text(List<String> row, Map<String, int> columns, String name) {
+  final value = _field(row, columns, name);
+  return value.isEmpty ? null : value;
+}
+
+void _importPpSecurities(
+  Client client,
+  List<List<String>> rows,
+  Map<String, int> columns,
+) {
+  final created = <String>{};
+  for (final row in rows) {
+    final isin = _text(row, columns, 'isin')?.toUpperCase();
+    final wkn = _text(row, columns, 'wkn');
+    final ticker = _text(row, columns, 'ticker');
+    final name = _text(row, columns, 'name');
+    if (isin == null && wkn == null && ticker == null && name == null) {
+      throw CsvImportException(
+        'A security needs an ISIN, a ticker, a WKN, or a name.',
+      );
+    }
+    final note = _text(row, columns, 'note');
+    final currency = _currencyOrBase(client, _text(row, columns, 'currency'));
+    final existing = _lookupSecurity(
+      client,
+      isin: isin,
+      ticker: ticker,
+      wkn: wkn,
+      name: name,
+    );
+    final Security security;
+    if (existing != null) {
+      security = existing;
+      if (!created.contains(security.uuid) &&
+          note != null &&
+          note != security.note) {
+        security.note = note;
+      }
+    } else {
+      final key = isin ?? ticker ?? wkn;
+      security = addSecurity(
+        client,
+        name: name ?? 'Imported security: $key',
+        currency: currency,
+        isin: isin,
+        tickerSymbol: ticker,
+        wkn: wkn,
+        note: note,
+      );
+      if (ticker != null) security.feed = 'YAHOO';
+      created.add(security.uuid);
+    }
+    final quote = _text(row, columns, 'quote');
+    if (quote != null) {
+      final dated = _text(row, columns, 'date');
+      _putPrice(
+        security,
+        dated == null ? DateTime.now().toUtc() : _ppDate(dated, ''),
+        _scaled(quote, quoteScale).abs(),
+      );
+    }
+  }
+}
+
+void _importPpPortfolio(
+  Client client,
+  List<List<String>> rows,
+  Map<String, int> columns,
+) {
+  final planned = <_PpPortfolioRow>[];
+  for (final row in rows) {
+    final amountText = _text(row, columns, 'value');
+    if (amountText == null) {
+      throw CsvImportException('A portfolio transaction needs a value.');
+    }
+    final dateText = _text(row, columns, 'date');
+    if (dateText == null) {
+      throw CsvImportException('A portfolio transaction needs a date.');
+    }
+    final shareText = _text(row, columns, 'shares');
+    if (shareText == null) {
+      throw CsvImportException('A portfolio transaction needs a share count.');
+    }
+    final signed = _scaled(amountText, moneyScale);
+    final typeText = _text(row, columns, 'type');
+    final type = typeText == null
+        ? (signed < 0
+              ? PortfolioTransactionType.buy
+              : PortfolioTransactionType.sell)
+        : _portfolioType(typeText);
+    planned.add(
+      _PpPortfolioRow(
+        date: _ppDate(dateText, _field(row, columns, 'time')),
+        isin: _text(row, columns, 'isin')?.toUpperCase(),
+        ticker: _text(row, columns, 'ticker'),
+        wkn: _text(row, columns, 'wkn'),
+        name: _text(row, columns, 'name'),
+        amount: signed.abs(),
+        currency: _currencyOrBase(client, _text(row, columns, 'currency')),
+        fees: _optionalMoney(row, columns, 'fees'),
+        taxes: _optionalMoney(row, columns, 'taxes'),
+        gross: _text(row, columns, 'gross'),
+        grossCurrency: _text(row, columns, 'grossCurrency')?.toUpperCase(),
+        rate: _text(row, columns, 'rate'),
+        shares: _scaled(shareText, shareScale).abs(),
+        type: type,
+        note: _text(row, columns, 'note'),
+        account: _text(row, columns, 'account'),
+        portfolio: _text(row, columns, 'portfolio'),
+        portfolio2: _text(row, columns, 'portfolio2'),
+      ),
+    );
+  }
+  for (final row in planned) {
+    if (row.shares <= 0) {
+      throw CsvImportException('Shares must be greater than zero.');
+    }
+    final grossCurrency = row.grossCurrency;
+    final securityCurrency = grossCurrency == null || grossCurrency.isEmpty
+        ? row.currency
+        : _currencyOrBase(client, grossCurrency);
+    final security = _portfolioSecurity(
+      client,
+      isin: row.isin,
+      ticker: row.ticker,
+      wkn: row.wkn,
+      name: row.name,
+      currency: securityCurrency,
+    );
+    final gross = _portfolioGross(
+      amount: row.amount,
+      fees: row.fees,
+      taxes: row.taxes,
+      purchase: row.type.isPurchase,
+      currency: row.currency,
+      grossRaw: row.gross,
+      grossCurrency: grossCurrency,
+      rateRaw: row.rate,
+      securityCurrency: security.currency,
+      baseCurrency: client.baseCurrency,
+    );
+    final portfolio = _namedPortfolio(client, row.portfolio ?? 'CSV portfolio');
+    if (row.type == PortfolioTransactionType.buy ||
+        row.type == PortfolioTransactionType.sell) {
+      final account = _account(client, row.account ?? '', row.currency);
+      portfolio.referenceAccountId ??= account.uuid;
+      addTrade(
+        client,
+        portfolio: portfolio,
+        account: account,
+        security: security,
+        type: row.type,
+        date: row.date,
+        shares: row.shares,
+        amount: row.amount,
+        fees: row.fees,
+        taxes: row.taxes,
+        note: row.note,
+        enforceHoldings: false,
+        gross: gross,
+      );
+      continue;
+    }
+    if (row.type == PortfolioTransactionType.transferIn ||
+        row.type == PortfolioTransactionType.transferOut) {
+      addPortfolioTransfer(
+        client,
+        source: portfolio,
+        target: _namedPortfolio(
+          client,
+          row.portfolio2 ?? 'CSV offset portfolio',
+        ),
+        security: security,
+        date: row.date,
+        shares: row.shares,
+        amount: row.amount,
+        currency: row.currency,
+        note: row.note,
+      );
+      continue;
+    }
+    addDelivery(
+      client,
+      portfolio: portfolio,
+      security: security,
+      type: row.type,
+      date: row.date,
+      shares: row.shares,
+      amount: row.amount,
+      currency: row.currency,
+      taxes: row.taxes,
+      fees: row.fees,
+      note: row.note,
+      gross: gross,
+    );
+  }
+}
+
+class _PpPortfolioRow {
+  _PpPortfolioRow({
+    required this.date,
+    required this.isin,
+    required this.ticker,
+    required this.wkn,
+    required this.name,
+    required this.amount,
+    required this.currency,
+    required this.fees,
+    required this.taxes,
+    required this.gross,
+    required this.grossCurrency,
+    required this.rate,
+    required this.shares,
+    required this.type,
+    required this.note,
+    required this.account,
+    required this.portfolio,
+    required this.portfolio2,
+  });
+
+  final DateTime date;
+  final String? isin;
+  final String? ticker;
+  final String? wkn;
+  final String? name;
+  final int amount;
+  final String currency;
+  final int fees;
+  final int taxes;
+  final String? gross;
+  final String? grossCurrency;
+  final String? rate;
+  final int shares;
+  final PortfolioTransactionType type;
+  final String? note;
+  final String? account;
+  final String? portfolio;
+  final String? portfolio2;
+}
+
+void _importPpPrices(
+  Client client,
+  List<List<String>> rows,
+  Map<String, int> columns,
+) {
+  final prices = <(DateTime, int)>[];
+  for (final row in rows) {
+    final date = _text(row, columns, 'date');
+    if (date == null) {
+      throw CsvImportException('A historical quote needs a date.');
+    }
+    final quote = _text(row, columns, 'quote');
+    if (quote == null) {
+      throw CsvImportException('A historical quote needs a quote.');
+    }
+    prices.add((_ppDate(date, ''), _scaled(quote, quoteScale).abs()));
+  }
+  if (prices.isEmpty) return;
+  Security? security;
+  for (final candidate in client.securities) {
+    if (candidate.name == 'Historical Quotes') {
+      security = candidate;
+      break;
+    }
+  }
+  final target =
+      security ??
+      addSecurity(
+        client,
+        name: 'Historical Quotes',
+        currency: client.baseCurrency,
+      );
+  for (final (date, quote) in prices) {
+    _putPrice(target, date, quote);
+  }
+}
+
+Security _portfolioSecurity(
+  Client client, {
+  required String? isin,
+  required String? ticker,
+  required String? wkn,
+  required String? name,
+  required String currency,
+}) {
+  if (isin == null && ticker == null && wkn == null && name == null) {
+    throw CsvImportException(
+      'A portfolio transaction needs an ISIN, a ticker, a WKN, or a name.',
+    );
+  }
+  final existing = _lookupSecurity(
+    client,
+    isin: isin,
+    ticker: ticker,
+    wkn: wkn,
+    name: name,
+  );
+  if (existing != null) return existing;
+  final key = isin ?? ticker ?? wkn;
+  return addSecurity(
+    client,
+    name: name ?? 'Imported security: $key',
+    currency: currency,
+    isin: isin,
+    tickerSymbol: ticker,
+    wkn: wkn,
+  );
+}
+
+Security? _lookupSecurity(
+  Client client, {
+  required String? isin,
+  required String? ticker,
+  required String? wkn,
+  required String? name,
+}) {
+  Security? unique(bool Function(Security security) test) {
+    final hits = client.securities.where((s) => !s.retired && test(s)).toList();
+    if (hits.length > 1) {
+      throw CsvImportException('More than one security matches this row.');
+    }
+    return hits.isEmpty ? null : hits.single;
+  }
+
+  if (isin != null) {
+    final hit = unique((security) => security.isin == isin);
+    if (hit != null) return hit;
+  }
+  final prefix = _tickerPrefix(ticker);
+  if (prefix != null) {
+    final hit = unique(
+      (security) => _tickerPrefix(security.tickerSymbol) == prefix,
+    );
+    if (hit != null) return hit;
+  }
+  if (wkn != null) {
+    final hit = unique(
+      (security) => security.wkn?.toLowerCase() == wkn.toLowerCase(),
+    );
+    if (hit != null) return hit;
+  }
+  if (name != null) {
+    final hit = unique((security) => security.name == name);
+    if (hit == null) return null;
+    if (_conflicts(isin, hit.isin) ||
+        _conflicts(ticker, hit.tickerSymbol) ||
+        _conflicts(prefix, _tickerPrefix(hit.tickerSymbol)) ||
+        _conflicts(wkn, hit.wkn)) {
+      return null;
+    }
+    return hit;
+  }
+  return null;
+}
+
+String? _tickerPrefix(String? ticker) {
+  if (ticker == null || ticker.isEmpty) return null;
+  final dot = ticker.indexOf('.');
+  final prefix = dot >= 0 ? ticker.substring(0, dot) : ticker;
+  return prefix.toLowerCase();
+}
+
+bool _conflicts(String? left, String? right) =>
+    left != null && right != null && left.toLowerCase() != right.toLowerCase();
+
+String _currencyOrBase(Client client, String? raw) {
+  final code = raw?.trim().toUpperCase() ?? '';
+  if (RegExp(r'^[A-Z]{3}$').hasMatch(code)) return code;
+  return client.baseCurrency;
+}
+
+PortfolioTransactionType _portfolioType(String raw) {
+  switch (raw.trim().toUpperCase()) {
+    case 'BUY':
+    case 'PURCHASE':
+      return PortfolioTransactionType.buy;
+    case 'SELL':
+    case 'SALE':
+      return PortfolioTransactionType.sell;
+    case 'TRANSFER_IN':
+      return PortfolioTransactionType.transferIn;
+    case 'TRANSFER_OUT':
+      return PortfolioTransactionType.transferOut;
+    case 'DELIVERY_INBOUND':
+    case 'INBOUND_DELIVERY':
+      return PortfolioTransactionType.deliveryInbound;
+    case 'DELIVERY_OUTBOUND':
+    case 'OUTBOUND_DELIVERY':
+      return PortfolioTransactionType.deliveryOutbound;
+    default:
+      throw CsvImportException('Unknown portfolio transaction type "$raw".');
+  }
+}
+
+int _optionalMoney(List<String> row, Map<String, int> columns, String name) {
+  final text = _text(row, columns, name);
+  if (text == null) return 0;
+  return _scaled(text, moneyScale).abs();
+}
+
+DateTime _ppDate(String raw, String time) {
+  final text = raw.trim();
+  final iso = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2}))?',
+  ).firstMatch(text);
+  final DateTime date;
+  if (iso != null) {
+    date = DateTime.utc(
+      int.parse(iso.group(1)!),
+      int.parse(iso.group(2)!),
+      int.parse(iso.group(3)!),
+      iso.group(4) == null ? 0 : int.parse(iso.group(4)!),
+      iso.group(5) == null ? 0 : int.parse(iso.group(5)!),
+    );
+  } else {
+    date = _date(text);
+  }
+  final clock = RegExp(r'^(\d{1,2}):(\d{2})').firstMatch(time.trim());
+  if (clock == null) return date;
+  final hour = int.tryParse(clock.group(1)!);
+  final minute = int.tryParse(clock.group(2)!);
+  if (hour == null || minute == null || hour > 23 || minute > 59) return date;
+  return DateTime.utc(date.year, date.month, date.day, hour, minute);
+}
+
+void _putPrice(Security security, DateTime date, int quote) {
+  final day = dateOnly(date);
+  final price = Price(date: day, value: quote);
+  final index = security.prices.indexWhere((p) => dateOnly(p.date) == day);
+  if (index >= 0) {
+    security.prices[index] = price;
+  } else {
+    security.prices.add(price);
+    security.prices.sort((a, b) => a.date.compareTo(b.date));
+  }
+  final latest = security.latest;
+  if (latest == null || !dateOnly(latest.date).isAfter(day)) {
+    security.latest = price;
+  }
+}
+
+TransactionUnit? _portfolioGross({
+  required int amount,
+  required int fees,
+  required int taxes,
+  required bool purchase,
+  required String currency,
+  required String? grossRaw,
+  required String? grossCurrency,
+  required String? rateRaw,
+  required String securityCurrency,
+  required String baseCurrency,
+}) {
+  final expected = purchase ? amount - fees - taxes : amount + fees + taxes;
+  final quoted = grossCurrency == null || grossCurrency.isEmpty
+      ? baseCurrency
+      : grossCurrency;
+  final grossCents = grossRaw == null
+      ? null
+      : _scaled(grossRaw, moneyScale).abs();
+  if (quoted != currency && grossCents != null && grossCents != 0) {
+    return _grossFromColumns(
+      expected: expected,
+      currency: currency,
+      forex: grossCents,
+      forexCurrency: quoted,
+      rateRaw: rateRaw,
+      signedAmount: amount,
+    );
+  }
+  if (securityCurrency != currency &&
+      rateRaw != null &&
+      !_decimalIsZero(rateRaw)) {
+    return _grossFromRate(
+      expected: expected,
+      currency: currency,
+      securityCurrency: securityCurrency,
+      rateRaw: rateRaw,
+    );
+  }
+  return null;
+}
+
+TransactionUnit _grossFromColumns({
+  required int expected,
+  required String currency,
+  required int forex,
+  required String forexCurrency,
+  required String? rateRaw,
+  required int signedAmount,
+}) {
+  final rate = rateRaw == null || _decimalIsZero(rateRaw)
+      ? _divideDecimal(BigInt.from(signedAmount), BigInt.from(forex), 10)
+      : _normalizeDecimal(rateRaw);
+  if (_withinForexTolerance(expected, forex, rate)) {
+    return TransactionUnit(
+      type: UnitType.grossValue,
+      currency: currency,
+      amount: expected,
+      forexCurrency: forexCurrency,
+      forexAmount: forex,
+      exchangeRate: rate,
+    );
+  }
+  return TransactionUnit(
+    type: UnitType.grossValue,
+    currency: currency,
+    amount: expected,
+    forexCurrency: forexCurrency,
+    forexAmount: _divideByDecimal(BigInt.from(expected), rate),
+    exchangeRate: rate,
+  );
+}
+
+TransactionUnit _grossFromRate({
+  required int expected,
+  required String currency,
+  required String securityCurrency,
+  required String rateRaw,
+}) {
+  final rate = _normalizeDecimal(rateRaw);
+  return TransactionUnit(
+    type: UnitType.grossValue,
+    currency: currency,
+    amount: expected,
+    forexCurrency: securityCurrency,
+    forexAmount: _multiplyDecimal(BigInt.from(expected), rate),
+    exchangeRate: _invertDecimal(rate, 10),
+  );
+}
+
+bool _decimalIsZero(String raw) {
+  final parsed = _decimal(raw);
+  return parsed.unscaled == BigInt.zero;
+}
+
+String _normalizeDecimal(String raw) {
+  final parsed = _decimal(raw);
+  return _formatDecimal(parsed.unscaled, parsed.scale, parsed.negative);
+}
+
+({BigInt unscaled, int scale, bool negative}) _decimal(String raw) {
+  var text = raw.trim().replaceAll(' ', '');
+  if (text.isEmpty) return (unscaled: BigInt.zero, scale: 0, negative: false);
+  final lastComma = text.lastIndexOf(',');
+  final lastDot = text.lastIndexOf('.');
+  if (lastComma >= 0 && lastDot >= 0) {
+    text = lastComma > lastDot
+        ? text.replaceAll('.', '').replaceAll(',', '.')
+        : text.replaceAll(',', '');
+  } else if (lastComma >= 0) {
+    text = text.replaceAll(',', '.');
+  }
+  var negative = false;
+  if (text.startsWith('+')) {
+    text = text.substring(1);
+  } else if (text.startsWith('-')) {
+    negative = true;
+    text = text.substring(1);
+  }
+  final parts = text.split('.');
+  if (parts.length > 2 ||
+      parts.any((part) => !RegExp(r'^\d*$').hasMatch(part))) {
+    throw CsvImportException('Could not read the number "$raw".');
+  }
+  final whole = parts[0].isEmpty ? '0' : parts[0];
+  final frac = parts.length == 2 ? parts[1] : '';
+  return (
+    unscaled: BigInt.parse('$whole$frac'),
+    scale: frac.length,
+    negative: negative,
+  );
+}
+
+String _formatDecimal(BigInt unscaled, int scale, bool negative) {
+  var digits = unscaled.abs().toString();
+  if (scale > 0) {
+    if (digits.length <= scale) digits = digits.padLeft(scale + 1, '0');
+    final cut = digits.length - scale;
+    var body = '${digits.substring(0, cut)}.${digits.substring(cut)}';
+    body = body
+        .replaceFirst(RegExp(r'0+$'), '')
+        .replaceFirst(RegExp(r'\.$'), '');
+    digits = body;
+  }
+  if (digits.isEmpty) digits = '0';
+  return negative && digits != '0' ? '-$digits' : digits;
+}
+
+int _multiplyDecimal(BigInt cents, String rate) {
+  final parsed = _decimal(rate);
+  final product = cents * parsed.unscaled;
+  final divisor = BigInt.from(10).pow(parsed.scale);
+  return _divideRound(product, divisor, half: _Half.up).toInt() *
+      (parsed.negative ? -1 : 1);
+}
+
+int _divideByDecimal(BigInt cents, String rate) {
+  final parsed = _decimal(rate);
+  if (parsed.unscaled == BigInt.zero) {
+    throw CsvImportException('The exchange rate cannot be zero.');
+  }
+  final numerator = cents * BigInt.from(10).pow(parsed.scale);
+  return _divideRound(numerator, parsed.unscaled, half: _Half.even).toInt();
+}
+
+String _invertDecimal(String rate, int places) {
+  final parsed = _decimal(rate);
+  if (parsed.unscaled == BigInt.zero) {
+    throw CsvImportException('The exchange rate cannot be zero.');
+  }
+  final numerator = BigInt.from(10).pow(parsed.scale + places);
+  final digits = _divideRound(numerator, parsed.unscaled, half: _Half.down);
+  return _formatDecimal(digits, places, parsed.negative);
+}
+
+String _divideDecimal(BigInt numerator, BigInt denominator, int places) {
+  final scaled = numerator * BigInt.from(10).pow(places);
+  final digits = _divideRound(scaled, denominator, half: _Half.halfUpDouble);
+  return _formatDecimal(digits, places, false);
+}
+
+enum _Half { up, even, down, halfUpDouble }
+
+BigInt _divideRound(
+  BigInt numerator,
+  BigInt denominator, {
+  required _Half half,
+}) {
+  if (denominator == BigInt.zero) {
+    throw CsvImportException('The exchange rate cannot be zero.');
+  }
+  var negative = false;
+  var left = numerator;
+  var right = denominator;
+  if (left.isNegative) {
+    negative = !negative;
+    left = -left;
+  }
+  if (right.isNegative) {
+    negative = !negative;
+    right = -right;
+  }
+  final quotient = left ~/ right;
+  final remainder = left % right;
+  final twice = remainder * BigInt.two;
+  var roundAway = false;
+  switch (half) {
+    case _Half.up:
+    case _Half.halfUpDouble:
+      roundAway = twice >= right;
+    case _Half.down:
+      roundAway = twice > right;
+    case _Half.even:
+      if (twice > right) {
+        roundAway = true;
+      } else if (twice == right) {
+        roundAway = quotient.isOdd;
+      }
+  }
+  final rounded = roundAway ? quotient + BigInt.one : quotient;
+  return negative ? -rounded : rounded;
+}
+
+bool _withinForexTolerance(int amount, int forex, String rate) {
+  final upper = _multiplyDecimal(
+    BigInt.from(forex),
+    _addDecimal(rate, '0.003'),
+  );
+  final lower = _multiplyDecimal(
+    BigInt.from(forex),
+    _addDecimal(rate, '-0.003'),
+  );
+  final low = upper < lower ? upper : lower;
+  final high = upper < lower ? lower : upper;
+  return amount >= low && amount <= high;
+}
+
+String _addDecimal(String left, String right) {
+  final a = _decimal(left);
+  final b = _decimal(right);
+  final scale = a.scale > b.scale ? a.scale : b.scale;
+  final av =
+      (a.negative ? -a.unscaled : a.unscaled) *
+      BigInt.from(10).pow(scale - a.scale);
+  final bv =
+      (b.negative ? -b.unscaled : b.unscaled) *
+      BigInt.from(10).pow(scale - b.scale);
+  final sum = av + bv;
+  return _formatDecimal(sum.abs(), scale, sum.isNegative);
 }
 
 DateTime _xtbTime(String raw) {

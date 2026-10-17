@@ -210,6 +210,7 @@ void addTrade(
   int fees = 0,
   String? note,
   bool enforceHoldings = true,
+  TransactionUnit? gross,
 }) {
   if (type != PortfolioTransactionType.buy &&
       type != PortfolioTransactionType.sell) {
@@ -219,7 +220,7 @@ void addTrade(
   if (amount < 0) throw LedgerException('Amount cannot be negative.');
   if (taxes < 0 || fees < 0)
     throw LedgerException('Taxes and fees cannot be negative.');
-  if (account.currency != security.currency) {
+  if (account.currency != security.currency && gross == null) {
     throw LedgerException(
       'Folio records a trade only when the account and security use ${security.currency}.',
     );
@@ -258,6 +259,7 @@ void addTrade(
       ),
     );
   }
+  if (gross != null) units.add(gross);
   final noteText = _blank(note);
   portfolio.transactions.add(
     PortfolioTransaction(
@@ -288,6 +290,120 @@ void addTrade(
     ),
   );
   account.transactions.sort((a, b) => a.date.compareTo(b.date));
+}
+
+/// Records a delivery. Shares move without a cash leg.
+PortfolioTransaction addDelivery(
+  Client client, {
+  required Portfolio portfolio,
+  required Security security,
+  required PortfolioTransactionType type,
+  required DateTime date,
+  required int shares,
+  required int amount,
+  required String currency,
+  int taxes = 0,
+  int fees = 0,
+  String? note,
+  TransactionUnit? gross,
+}) {
+  if (type != PortfolioTransactionType.deliveryInbound &&
+      type != PortfolioTransactionType.deliveryOutbound) {
+    throw LedgerException('Only a delivery can be recorded here.');
+  }
+  return _addHolding(
+    portfolio,
+    security: security,
+    type: type,
+    date: date,
+    shares: shares,
+    amount: amount,
+    currency: currency,
+    taxes: taxes,
+    fees: fees,
+    note: note,
+    gross: gross,
+  );
+}
+
+/// Moves shares from [source] to [target]. Fees and taxes are not stored.
+void addPortfolioTransfer(
+  Client client, {
+  required Portfolio source,
+  required Portfolio target,
+  required Security security,
+  required DateTime date,
+  required int shares,
+  required int amount,
+  required String currency,
+  String? note,
+}) {
+  _addHolding(
+    source,
+    security: security,
+    type: PortfolioTransactionType.transferOut,
+    date: date,
+    shares: shares,
+    amount: amount,
+    currency: currency,
+    note: note,
+  );
+  _addHolding(
+    target,
+    security: security,
+    type: PortfolioTransactionType.transferIn,
+    date: date,
+    shares: shares,
+    amount: amount,
+    currency: currency,
+    note: note,
+  );
+}
+
+PortfolioTransaction _addHolding(
+  Portfolio portfolio, {
+  required Security security,
+  required PortfolioTransactionType type,
+  required DateTime date,
+  required int shares,
+  required int amount,
+  required String currency,
+  int taxes = 0,
+  int fees = 0,
+  String? note,
+  TransactionUnit? gross,
+}) {
+  if (shares <= 0) throw LedgerException('Shares must be greater than zero.');
+  if (amount < 0) throw LedgerException('Amount cannot be negative.');
+  if (taxes < 0 || fees < 0) {
+    throw LedgerException('Taxes and fees cannot be negative.');
+  }
+  final units = <TransactionUnit>[];
+  if (taxes > 0) {
+    units.add(
+      TransactionUnit(type: UnitType.tax, currency: currency, amount: taxes),
+    );
+  }
+  if (fees > 0) {
+    units.add(
+      TransactionUnit(type: UnitType.fee, currency: currency, amount: fees),
+    );
+  }
+  if (gross != null) units.add(gross);
+  final tx = PortfolioTransaction(
+    uuid: newId(),
+    date: date,
+    currency: currency,
+    amount: amount,
+    shares: shares,
+    type: type,
+    securityId: security.uuid,
+    note: _blank(note),
+    units: units,
+  );
+  portfolio.transactions.add(tx);
+  portfolio.transactions.sort((a, b) => a.date.compareTo(b.date));
+  return tx;
 }
 
 int _sharesIn(Client client, Security security, Portfolio portfolio) {

@@ -822,6 +822,314 @@ datetime;date;account_type;category;type;asset_class;name;symbol;shares;price;am
     },
   );
 
+  test(
+    'Portfolio Performance security, portfolio, and price CSV files match the extractor fixtures',
+    () {
+      final created = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        created,
+        'DE0007164600,716460,SAP.DE,SAP SE,EUR,Notiz',
+        format: PpCsvFormat.securities,
+      );
+      final sap = created.securities.single;
+      expect(sap.isin, 'DE0007164600');
+      expect(sap.wkn, '716460');
+      expect(sap.tickerSymbol, 'SAP.DE');
+      expect(sap.name, 'SAP SE');
+      expect(sap.currency, 'EUR');
+      expect(sap.note, 'Notiz');
+      expect(sap.feed, 'YAHOO');
+
+      sap.feed = 'ALPHAVANTAGE';
+      importBrokerCsv(
+        created,
+        'DE0007164600,716460,SAP.DE,SAP SE,EUR,Notiz',
+        format: PpCsvFormat.securities,
+      );
+      expect(created.securities, hasLength(1));
+      expect(sap.feed, 'ALPHAVANTAGE');
+
+      final isinOnly = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        isinOnly,
+        'DE0007164600,,,,,',
+        format: PpCsvFormat.securities,
+      );
+      expect(
+        isinOnly.securities.single.name,
+        'Imported security: DE0007164600',
+      );
+      expect(isinOnly.securities.single.wkn, isNull);
+      expect(isinOnly.securities.single.tickerSymbol, isNull);
+      expect(isinOnly.securities.single.feed, isNull);
+      expect(isinOnly.securities.single.currency, 'EUR');
+
+      final wknOnly = Client(baseCurrency: 'EUR');
+      importBrokerCsv(wknOnly, ',716460,,,,', format: PpCsvFormat.securities);
+      expect(wknOnly.securities.single.name, 'Imported security: 716460');
+      expect(wknOnly.securities.single.feed, isNull);
+
+      final tickerOnly = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        tickerOnly,
+        ',,SAP.DE,,,',
+        format: PpCsvFormat.securities,
+      );
+      expect(tickerOnly.securities.single.name, 'Imported security: SAP.DE');
+      expect(tickerOnly.securities.single.feed, 'YAHOO');
+
+      final named = Client(baseCurrency: 'EUR');
+      importBrokerCsv(named, ',,,SAP SE,,', format: PpCsvFormat.securities);
+      expect(named.securities.single.name, 'SAP SE');
+      expect(named.securities.single.feed, isNull);
+
+      final twice = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        twice,
+        'DE0007164600,716460,SAP.DE,SAP SE,EUR,Notiz\n'
+        'DE0007164600,716460,SAP.DE,SAP SE,EUR,Notiz',
+        format: PpCsvFormat.securities,
+      );
+      expect(twice.securities, hasLength(1));
+
+      expect(
+        () => importBrokerCsv(
+          Client(baseCurrency: 'EUR'),
+          ',,,,USD,Notiz',
+          format: PpCsvFormat.securities,
+        ),
+        throwsA(isA<CsvImportException>()),
+      );
+
+      final headed = Client(baseCurrency: 'EUR');
+      importBrokerCsv(headed, '''
+ISIN,WKN,Ticker Symbol,Security Name,Currency,Note
+DE0007164600,716460,SAP.DE,SAP SE,EUR,Notiz
+''');
+      expect(headed.securities.single.feed, 'YAHOO');
+      expect(headed.securities.single.note, 'Notiz');
+
+      final delivery = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        delivery,
+        '2013-01-01,,DE0007164600,SAP.DE,,SAP SE,100,EUR,11,10,,,,1.2,DELIVERY_INBOUND,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      expect(delivery.accounts, isEmpty);
+      expect(delivery.securities.single.tickerSymbol, 'SAP.DE');
+      expect(delivery.securities.single.wkn, isNull);
+      final inbound = delivery.portfolios.single.transactions.single;
+      expect(inbound.type, PortfolioTransactionType.deliveryInbound);
+      expect(inbound.amount, 10000);
+      expect(inbound.date, DateTime.utc(2013, 1, 1));
+      expect(inbound.shares, parseScaled('1.2', shareScale));
+      expect(inbound.note, 'Notiz');
+      expect(inbound.unitSum(UnitType.fee), 1100);
+      expect(inbound.unitSum(UnitType.tax), 1000);
+
+      final transfer = Client(baseCurrency: 'EUR');
+      final existing = addSecurity(
+        transfer,
+        name: 'SAP',
+        currency: 'EUR',
+        tickerSymbol: 'SAP.DE',
+      );
+      importBrokerCsv(
+        transfer,
+        '2013-01-01T14:05,10:07,DE0007164600,SAP,,SAP SE,100,EUR,11,10,,,,1.2,TRANSFER_IN,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      expect(transfer.securities, hasLength(1));
+      expect(transfer.accounts, isEmpty);
+      final source = transfer.portfolios
+          .firstWhere((portfolio) => portfolio.name == 'CSV portfolio')
+          .transactions
+          .single;
+      final target = transfer.portfolios
+          .firstWhere((portfolio) => portfolio.name == 'CSV offset portfolio')
+          .transactions
+          .single;
+      expect(source.type, PortfolioTransactionType.transferOut);
+      expect(target.type, PortfolioTransactionType.transferIn);
+      expect(source.securityId, existing.uuid);
+      expect(source.amount, 10000);
+      expect(source.date, DateTime.utc(2013, 1, 1, 10, 7));
+      expect(source.shares, parseScaled('1.2', shareScale));
+      expect(source.unitSum(UnitType.fee), 0);
+      expect(source.unitSum(UnitType.tax), 0);
+      expect(target.unitSum(UnitType.fee), 0);
+
+      final buy = Client(baseCurrency: 'EUR');
+      final bought = addSecurity(
+        buy,
+        name: 'SAP',
+        currency: 'EUR',
+        tickerSymbol: 'SAP.DE',
+      );
+      importBrokerCsv(
+        buy,
+        '2013-01-02,10:00,DE0007164600,SAP,,SAP SE,100,EUR,11,,,,,1.9,BUY,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      expect(buy.securities, hasLength(1));
+      final purchase = buy.portfolios.single.transactions.single;
+      expect(purchase.type, PortfolioTransactionType.buy);
+      expect(purchase.securityId, bought.uuid);
+      expect(purchase.amount, 10000);
+      expect(purchase.date, DateTime.utc(2013, 1, 2, 10));
+      expect(purchase.shares, parseScaled('1.9', shareScale));
+      expect(purchase.unitSum(UnitType.fee), 1100);
+      expect(purchase.unitSum(UnitType.tax), 0);
+      expect(
+        buy.accounts.single.transactions.single.type,
+        AccountTransactionType.buy,
+      );
+      expect(buy.accounts.single.transactions.single.units, isEmpty);
+
+      final forex = Client(baseCurrency: 'EUR');
+      final dollar = addSecurity(
+        forex,
+        name: 'SAP',
+        currency: 'USD',
+        tickerSymbol: 'SAP.DE',
+      );
+      importBrokerCsv(
+        forex,
+        '2013-01-02,,DE0007164600,SAP,,SAP SE,-100,EUR,,12,110,USD,0.9091,1.9,SELL,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      final sale = forex.portfolios.single.transactions.single;
+      expect(sale.type, PortfolioTransactionType.sell);
+      expect(sale.securityId, dollar.uuid);
+      expect(sale.amount, 10000);
+      expect(sale.unitSum(UnitType.tax), 1200);
+      final gross = sale.units.singleWhere(
+        (unit) => unit.type == UnitType.grossValue,
+      );
+      expect(gross.amount, 11200);
+      expect(gross.currency, 'EUR');
+      expect(gross.forexAmount, 12320);
+      expect(gross.forexCurrency, 'USD');
+      expect(gross.exchangeRate, '0.9091');
+
+      final inferred = Client(baseCurrency: 'EUR');
+      addSecurity(
+        inferred,
+        name: 'SAP',
+        currency: 'EUR',
+        tickerSymbol: 'SAP.DE',
+      );
+      importBrokerCsv(
+        inferred,
+        '2013-01-02,12:00,,SAP,,SAP SE,-100,EUR,11,,,,,1.9,,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      expect(
+        inferred.portfolios.single.transactions.single.type,
+        PortfolioTransactionType.buy,
+      );
+      expect(inferred.portfolios.single.transactions.single.amount, 10000);
+
+      final byName = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        byName,
+        '2013-01-02,,,,,SAP SE,100,EUR,11,,,,,1.9,BUY,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      expect(byName.securities.single.name, 'SAP SE');
+
+      expect(
+        () => importBrokerCsv(
+          Client(baseCurrency: 'EUR'),
+          ',DE0007164600,,,SAP SE,100,EUR,11,,,,,1.9,BUY,Notiz',
+          format: PpCsvFormat.portfolioTransactions,
+        ),
+        throwsA(isA<CsvImportException>()),
+      );
+      expect(
+        () => importBrokerCsv(
+          Client(baseCurrency: 'EUR'),
+          '2013-01-02,,DE0007164600,,,SAP SE,,EUR,11,,,,,1.9,BUY,Notiz',
+          format: PpCsvFormat.portfolioTransactions,
+        ),
+        throwsA(isA<CsvImportException>()),
+      );
+
+      final rateOnly = Client(baseCurrency: 'EUR');
+      addSecurity(
+        rateOnly,
+        name: 'Fund',
+        currency: 'USD',
+        isin: 'LU0419741177',
+      );
+      importBrokerCsv(
+        rateOnly,
+        '2015-09-15,XX:XX,LU0419741177,,,,56,EUR,0.14,,,USD,1.1194,-0.701124,BUY,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      final fund = rateOnly.portfolios.single.transactions.single;
+      expect(fund.amount, 5600);
+      expect(fund.shares, parseScaled('0.701124', shareScale));
+      expect(fund.unitSum(UnitType.fee), 14);
+      expect(
+        fund.units
+            .singleWhere((unit) => unit.type == UnitType.grossValue)
+            .forexAmount,
+        6253,
+      );
+
+      final plus = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        plus,
+        '2013-01-02,,IE00B4L5Y983,,,ISHSIII-CORE MSCI WLD DLA,99.97,EUR,,,,,,+ 1.978,BUY,Notiz',
+        format: PpCsvFormat.portfolioTransactions,
+      );
+      expect(plus.securities.single.name, 'ISHSIII-CORE MSCI WLD DLA');
+      expect(plus.portfolios.single.transactions.single.amount, 9997);
+      expect(
+        plus.portfolios.single.transactions.single.shares,
+        parseScaled('1.978', shareScale),
+      );
+
+      final prices = Client(baseCurrency: 'EUR');
+      importBrokerCsv(
+        prices,
+        '2015-01-01,14.20\n2015-01-02,15.20',
+        format: PpCsvFormat.prices,
+      );
+      expect(prices.securities.single.name, 'Historical Quotes');
+      expect(prices.securities.single.prices.map((price) => price.value), [
+        parseScaled('14.20', quoteScale),
+        parseScaled('15.20', quoteScale),
+      ]);
+      expect(
+        () => importBrokerCsv(
+          Client(baseCurrency: 'EUR'),
+          ',"14,20"',
+          format: PpCsvFormat.prices,
+        ),
+        throwsA(isA<CsvImportException>()),
+      );
+      expect(
+        () => importBrokerCsv(
+          Client(baseCurrency: 'EUR'),
+          '2015-01-01,',
+          format: PpCsvFormat.prices,
+        ),
+        throwsA(isA<CsvImportException>()),
+      );
+      final quoted = Client(baseCurrency: 'EUR');
+      importBrokerCsv(quoted, '''
+Date,Quote
+2015-01-01,14.20
+''');
+      expect(
+        quoted.securities.single.prices.single.value,
+        parseScaled('14.20', quoteScale),
+      );
+    },
+  );
+
   test('due plan bookings can be written once', () {
     final client = Client(baseCurrency: 'EUR');
     final account = addAccount(client, name: 'Cash', currency: 'EUR');
