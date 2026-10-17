@@ -20,7 +20,7 @@ class StatementImportException implements Exception {
 /// is accepted by [importBrokerPdf], which pulls those strings out of the
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
-/// Baader Bank, DAB, and GENO Broker each have a reader. A statement can
+/// Baader Bank, DAB, GENO Broker, and Tradegate each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -185,6 +185,7 @@ List<_Booking> _parseStatement(String text) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
   }
+  if (text.contains('tradegate.direct')) return _tradegate(text);
   if (text.contains('Baader Bank')) return [_baader(text)];
   if (text.contains('Scalable Capital')) return [_scalable(text)];
   if (text.contains('ING-DiBa') || text.contains('ING DiBa'))
@@ -1505,6 +1506,136 @@ Security _statementSecurity(Client client, _Booking booking) {
     isin: isin,
     wkn: wkn,
   );
+}
+
+List<_Booking> _tradegate(String text) {
+  final body = text.split('Steuerliche Informationen').first;
+  if (RegExp(
+    r'^(Ertragsgutschrift|Bardividende)$',
+    multiLine: true,
+  ).hasMatch(body)) {
+    return [_tradegateDividend(body)];
+  }
+  if (body.contains('Wertpapierabrechnung') ||
+      body.contains('Wertpapierteilabrechnung')) {
+    return [_tradegateTrade(body)];
+  }
+  throw StatementImportException(
+    'This Tradegate statement is not a trade or a dividend.',
+  );
+}
+
+_Booking _tradegateTrade(String text) {
+  final order = RegExp(
+    r'^Orderart (Kauf|Verkauf)\b',
+    multiLine: true,
+  ).firstMatch(text);
+  final isin = RegExp(
+    r'^ISIN ([A-Z]{2}[A-Z0-9]{9}[0-9])',
+    multiLine: true,
+  ).firstMatch(text);
+  final wkn = RegExp(r'^WKN ([A-Z0-9]{6})$', multiLine: true).firstMatch(text);
+  final name = RegExp(
+    r'^Wertpapier (?!art\b)(.+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  final mixed = RegExp(r'für insgesamt ([\d.,]+) Stück').firstMatch(text);
+  final shares =
+      mixed ??
+      RegExp(r'^Stück .* ([\d.,]+)$', multiLine: true).firstMatch(text);
+  final quote = RegExp(
+    r'^Ausführungskurs [\d.,]+ ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final when = RegExp(
+    r'^Handelstag/-zeit (\d{2})\.(\d{2})\.(\d{4})',
+    multiLine: true,
+  ).firstMatch(text);
+  final amount = RegExp(
+    r'^Ausmachender Betrag ([\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (order == null ||
+      name == null ||
+      shares == null ||
+      when == null ||
+      amount == null) {
+    throw StatementImportException(
+      'This Tradegate trade is missing the order, the security, or the amount.',
+    );
+  }
+  return _Booking(
+    kind: order.group(1) == 'Verkauf'
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: name.group(1)!.trim(),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(amount.group(1)!),
+    currency: amount.group(2)!,
+    securityCurrency: quote?.group(1),
+    isin: isin?.group(1),
+    wkn: wkn?.group(1),
+    fees: _tradegateSum(
+      text,
+      r'^(?:Orderprovision|Fremde Gebühren und Spesen) ([\d.,]+) [A-Z]{3}$',
+    ),
+    tax: _tradegateSum(text, r'^Abgeführt(?:e|er) .+ (-?[\d.,]+) [A-Z]{3}$'),
+  );
+}
+
+_Booking _tradegateDividend(String text) {
+  final name = RegExp(r'^Wertpapier (.+)$', multiLine: true).firstMatch(text);
+  final isin = RegExp(
+    r'^ISIN ([A-Z]{2}[A-Z0-9]{9}[0-9])$',
+    multiLine: true,
+  ).firstMatch(text);
+  final wkn = RegExp(r'^WKN ([A-Z0-9]{6})$', multiLine: true).firstMatch(text);
+  final perShare = RegExp(
+    r'^(?:Ausschüttung|Dividende) [\d.,]+ ([A-Z]{3}) pro Stück$',
+    multiLine: true,
+  ).firstMatch(text);
+  final shares = RegExp(
+    r'^Nominal/Stück ([\d.,]+) Stück$',
+    multiLine: true,
+  ).firstMatch(text);
+  final ex = RegExp(
+    r'^Ex-Datum (\d{2})\.(\d{2})\.(\d{4})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final valuta = RegExp(
+    r'Verrechnungskonto mit Valuta (\d{2})\.(\d{2})\.(\d{4}) gutgeschrieben',
+  ).firstMatch(text);
+  final amount = RegExp(
+    r'^Ausmachender Betrag ([\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (name == null || shares == null || valuta == null || amount == null) {
+    throw StatementImportException(
+      'This Tradegate dividend is missing the security, the shares, or the amount.',
+    );
+  }
+  return _Booking(
+    kind: _StatementKind.dividend,
+    date: _dmy(valuta.group(1)!, valuta.group(2)!, valuta.group(3)!),
+    name: name.group(1)!.trim(),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(amount.group(1)!),
+    currency: amount.group(2)!,
+    securityCurrency: perShare?.group(1),
+    isin: isin?.group(1),
+    wkn: wkn?.group(1),
+    exDate: ex == null ? null : _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!),
+    tax: _tradegateSum(text, r'^Abgeführt(?:e|er) .+ (-?[\d.,]+) [A-Z]{3}$'),
+  );
+}
+
+int _tradegateSum(String text, String pattern) {
+  var total = 0;
+  for (final line in RegExp(pattern, multiLine: true).allMatches(text)) {
+    total += _money(line.group(1)!).abs();
+  }
+  return total;
 }
 
 List<_Booking> _tradeRepublicStatement(String text) {

@@ -2376,6 +2376,82 @@ date,USD,CHF
       date: DateTime.utc(2023, 7, 14),
       exDate: DateTime.utc(2023, 7, 12),
     );
+    expectTrade(
+      'tradegate_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'IE00BM67HN09',
+      wkn: 'A113FG',
+      name: 'Xtr.(IE)-MSCI Wrld Con.Staples Registered Shares 1C USD o.N.',
+      shares: 3 * shareFactor,
+      amount: 12975,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2024, 6, 4),
+    );
+    expectTrade(
+      'tradegate_kauf02.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'XS2819844387',
+      wkn: 'A4AGV3',
+      name: 'WisdomTree Multi Ass.Iss.PLC ETP 30.11.62 WTI 3xShort',
+      shares: 1560 * shareFactor,
+      amount: 3018600,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2026, 2, 19),
+    );
+    expectTrade(
+      'tradegate_kauf03.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'IE0005AJA0P1',
+      wkn: 'A41L70',
+      name: 'Legal&General ETF-Gl.Qual.Div. Reg.Shs USD Dis. oN',
+      shares: parseScaled('2.673510', shareScale),
+      amount: 2500,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2026, 5, 27),
+    );
+    expectTrade(
+      'tradegate_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'IE00BM67HN09',
+      wkn: 'A113FG',
+      name: 'Xtr.(IE)-MSCI Wrld Con.Staples Registered Shares 1C USD o.N.',
+      shares: 3 * shareFactor,
+      amount: 13075,
+      fees: 0,
+      taxes: 22 + 1,
+      date: DateTime.utc(2024, 6, 5),
+    );
+    expectTrade(
+      'tradegate_verkauf02.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'IE00BVZ6SP04',
+      wkn: 'A14PHG',
+      name: 'PFI ETFs-EO Sh.Mat.UC.ETF Registered Shares EUR Acc.o.N.',
+      shares: 10 * shareFactor,
+      amount: 102840,
+      fees: 0,
+      taxes: 24 + 1 + 2,
+      date: DateTime.utc(2024, 11, 13),
+    );
+    expectDividend(
+      'tradegate_dividende01.txt',
+      isin: 'IE00BZ163G84',
+      wkn: 'A143JK',
+      name: 'Vanguard EUR Corp.Bond U.ETF Registered Shares EUR Dis.oN',
+      shares: 76 * shareFactor,
+      amount: 716,
+      taxes: 243 + 13,
+      date: DateTime.utc(2024, 6, 26),
+      exDate: DateTime.utc(2024, 6, 13),
+    );
   });
 }
 
