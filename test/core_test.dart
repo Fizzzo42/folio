@@ -1721,6 +1721,30 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
         DateTime.utc(2020, 6, 10),
       ]);
 
+      final laterPayIn = read('traderepublic_kontoauszug02.txt');
+      expect(laterPayIn.securities, isEmpty);
+      expect(laterPayIn.accounts.single.transactions.single.amount, 29996);
+      expect(
+        laterPayIn.accounts.single.transactions.single.date,
+        DateTime.utc(2020, 10, 1),
+      );
+
+      final taxOnStatement = read('traderepublic_kontoauszug03.txt');
+      expect(taxOnStatement.accounts.single.transactions.single.type, AccountTransactionType.taxRefund);
+      expect(taxOnStatement.accounts.single.transactions.single.amount, 420);
+      expect(
+        taxOnStatement.accounts.single.transactions.single.date,
+        DateTime.utc(2020, 11, 4),
+      );
+
+      final mixed = read('traderepublic_kontoauszug04.txt');
+      expect(mixed.accounts.single.transactions.map((tx) => tx.amount), [12345, 12345, 12345]);
+      expect(mixed.accounts.single.transactions.map((tx) => tx.date), [
+        DateTime.utc(2021, 1, 13),
+        DateTime.utc(2021, 1, 28),
+        DateTime.utc(2021, 2, 15),
+      ]);
+
       final inbound = read('consorsbank_uebertrag_eingang01.txt');
       expect(inbound.securities.single.wkn, '510440');
       expect(
