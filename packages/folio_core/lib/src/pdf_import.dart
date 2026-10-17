@@ -21,7 +21,7 @@ class StatementImportException implements Exception {
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
 /// Baader Bank, DAB, GENO Broker, Tradegate, Revolut, and Swissquote
-/// (including Yuh) and PostFinance each have a reader. A statement can
+/// (including Yuh), PostFinance, and UBS each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -188,6 +188,7 @@ List<_Booking> _parseStatement(String text) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
   }
+  if (text.contains('UBS Switzerland AG')) return _ubs(text);
   if (text.contains('PostFinance AG') || text.contains('hat PostFinance')) {
     return _swissquote(text);
   }
@@ -1519,6 +1520,106 @@ Security _statementSecurity(Client client, _Booking booking) {
     isin: isin,
     wkn: wkn,
     tickerSymbol: booking.ticker,
+  );
+}
+
+List<_Booking> _ubs(String text) {
+  if (text.contains('DIVIDENDENZAHLUNG')) return [_ubsDividend(text)];
+  if (text.contains('Börse Kauf') || text.contains('Börse Verkauf')) {
+    return [_ubsTrade(text)];
+  }
+  throw StatementImportException(
+    'This UBS statement is not a trade or a dividend.',
+  );
+}
+
+_Booking _ubsTrade(String text) {
+  final header = RegExp(
+    r"^([A-Z]{3}) [\d'.]+ (.+) ([A-Z0-9]{5,9})$",
+    multiLine: true,
+  ).firstMatch(text);
+  final continued = RegExp(
+    r'^(.+) ([A-Z]{2}[A-Z0-9]{9}[0-9])$',
+    multiLine: true,
+  ).firstMatch(text);
+  final trade = RegExp(
+    r"Börse (Kauf|Verkauf) Komptant (-?[\d'.]+) ([A-Z]{3})",
+  ).firstMatch(text);
+  final when = RegExp(
+    r'^Abschluss (\d{2})\.(\d{2})\.(\d{4})',
+    multiLine: true,
+  ).firstMatch(text);
+  final settled = RegExp(
+    r"^Abrechnungsbetrag ([A-Z]{3}) (-?[\d'.]+)$",
+    multiLine: true,
+  ).firstMatch(text);
+  if (header == null ||
+      continued == null ||
+      trade == null ||
+      when == null ||
+      settled == null) {
+    throw StatementImportException(
+      'This UBS trade is missing the security, the shares, or the amount.',
+    );
+  }
+  return _Booking(
+    kind: trade.group(1) == 'Verkauf'
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: '${header.group(2)!.trim()} ${continued.group(1)!.trim()}',
+    shares: _swiss(trade.group(2)!, shareScale).abs(),
+    amount: _swiss(settled.group(2)!, moneyScale).abs(),
+    currency: settled.group(1)!,
+    securityCurrency: header.group(1),
+    isin: continued.group(2),
+    wkn: header.group(3),
+    fees: _swissLines(text, r'^(?:Diverse|Courtage) [A-Z]{3} -?'),
+  );
+}
+
+_Booking _ubsDividend(String text) {
+  final ids = RegExp(
+    r'^STUECKZAHL VALOR ([A-Z0-9]{5,9}) ISIN ([A-Z]{2}[A-Z0-9]{9}[0-9])',
+    multiLine: true,
+  ).firstMatch(text);
+  final holding = RegExp(
+    r"^([\d'.]+) (.+) \(([A-Z0-9]{1,6})\) BRUTTO$",
+    multiLine: true,
+  ).firstMatch(text);
+  final gross = RegExp(
+    r"^BRUTTO ([A-Z]{3}) [\d'.]+$",
+    multiLine: true,
+  ).firstMatch(text);
+  final credit = RegExp(
+    r"VALUTA (\d{2})\.(\d{2})\.(\d{4}) ([A-Z]{3}) ([\d'.]+)",
+  ).firstMatch(text);
+  final ex = RegExp(r'EX-TAG (\d{2})\.(\d{2})\.(\d{4})').firstMatch(text);
+  final taxable = RegExp(
+    r"STEUERBARER ERTRAG \(USD/CHF [\d.]+ \) ([A-Z]{3}) ([\d'.]+)",
+  ).firstMatch(text);
+  if (ids == null || holding == null || credit == null) {
+    throw StatementImportException(
+      'This UBS dividend is missing the security, the shares, or the amount.',
+    );
+  }
+  final amount = _swiss(credit.group(5)!, moneyScale);
+  final taxableAmount = taxable == null
+      ? null
+      : _swiss(taxable.group(2)!, moneyScale);
+  return _Booking(
+    kind: _StatementKind.dividend,
+    date: _dmy(credit.group(1)!, credit.group(2)!, credit.group(3)!),
+    name: holding.group(2)!.trim(),
+    shares: _swiss(holding.group(1)!, shareScale),
+    amount: amount,
+    currency: credit.group(4)!,
+    securityCurrency: gross?.group(1),
+    isin: ids.group(2),
+    wkn: ids.group(1),
+    ticker: holding.group(3),
+    exDate: ex == null ? null : _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!),
+    tax: taxableAmount == null ? 0 : taxableAmount - amount,
   );
 }
 

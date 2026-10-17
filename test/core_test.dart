@@ -2582,6 +2582,46 @@ date,USD,CHF
       taxes: 369,
       date: DateTime.utc(2019, 6, 5),
     );
+    expectTrade(
+      'ubs_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'LU0950674175',
+      wkn: '21966836',
+      currency: 'USD',
+      name: 'UBS (Lux) Fund Solutions - MSCI Emerging Markets UCITS ETF',
+      shares: 450 * shareFactor,
+      amount: 491995,
+      fees: 734 + 2201,
+      taxes: 0,
+      date: DateTime.utc(2022, 3, 8),
+    );
+    expectTrade(
+      'ubs_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'IE00BX7RRJ27',
+      wkn: '29134652',
+      currency: 'USD',
+      name: 'UBS (Irl) ETF Plc - Factor MSCI USA Quality UCITS ETF',
+      shares: 265 * shareFactor,
+      amount: 1105004,
+      fees: 1668 + 5003,
+      taxes: 0,
+      date: DateTime.utc(2021, 11, 29),
+    );
+    expectDividend(
+      'ubs_dividende01.txt',
+      isin: 'US6541061031',
+      wkn: '957150',
+      currency: 'USD',
+      name: 'AKT -B- NIKE INC.',
+      shares: 20 * shareFactor,
+      amount: 385,
+      taxes: 165,
+      date: DateTime.utc(2021, 12, 28),
+      exDate: DateTime.utc(2021, 12, 3),
+    );
   });
 }
 
