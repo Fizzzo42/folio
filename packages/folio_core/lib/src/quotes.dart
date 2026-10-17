@@ -685,16 +685,18 @@ DateTime? _htmlDate(String raw) {
   ).firstMatch(text);
   if (dayMonth != null) {
     final month = _month(dayMonth.group(2)!);
-    if (month != null)
+    if (month != null) {
       return _utc(dayMonth.group(3), dayMonth.group(1), '$month');
+    }
   }
   final monthDay = RegExp(
     r'^([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})$',
   ).firstMatch(text);
   if (monthDay != null) {
     final month = _month(monthDay.group(1)!);
-    if (month != null)
+    if (month != null) {
       return _utc(monthDay.group(3), monthDay.group(2), '$month');
+    }
   }
   return null;
 }

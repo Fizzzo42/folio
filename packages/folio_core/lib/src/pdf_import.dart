@@ -187,7 +187,9 @@ List<_Booking> _parseStatement(String text) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
   }
-  if (text.contains('tradegate.direct')) return _tradegate(text);
+  if (text.contains('tradegate.direct')) {
+    return _tradegate(text);
+  }
   if (text.contains('Revolut Trading Ltd') ||
       text.contains('Revolut Securities Europe')) {
     return [_revolutTrade(text)];
