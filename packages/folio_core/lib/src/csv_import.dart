@@ -1,4 +1,7 @@
+import 'dart:convert';
+
 import 'calculations.dart';
+import 'csv_presets.dart';
 import 'ledger.dart';
 import 'model.dart';
 import 'money.dart';
@@ -22,7 +25,14 @@ class CsvImportException implements Exception {
 /// too. Its currency is the `EUR_` prefix of [name], or the ledger currency.
 /// Portfolio Performance’s securities, portfolio-transaction, and historical
 /// quote files are read from their English or German headers. A file with no
-/// header uses [format] and the column order of those extractors.
+/// header uses [format] and the column order of those extractors. A headed
+/// file whose columns match one of Portfolio Performance’s bundled CSV presets
+/// (`csv-config.json`) is read as a portfolio snapshot, a portfolio
+/// transaction list, or an account transaction list. On a securities file, a
+/// column named for a security attribute, or `attribute:` plus the attribute
+/// id, is stored on the security. An image attribute is skipped. A blank cell
+/// does not clear a value. The built-in note column stays separate from an
+/// attribute whose id is `note`.
 ///
 /// Dates are `yyyy-mm-dd` or `dd.mm.yyyy`. Amounts are the cash that moved.
 /// A leading minus is the sign Portfolio Performance writes for a debit; the
@@ -70,6 +80,11 @@ void importBrokerCsv(
       body,
       PpCsvFormat.portfolioTransactions,
     );
+    return;
+  }
+  final preset = _matchPreset(body);
+  if (preset != null) {
+    _importPreset(client, body, preset);
     return;
   }
   int column(List<String> names) {
@@ -864,6 +879,7 @@ int _headerAt(List<String> header, List<String> names) {
 }
 
 bool _isPpSecurityHeader(List<String> header) {
+  if (!_looksLikeHeader(header, _securityLabels)) return false;
   final identity = _headerHas(header, const [
     'isin',
     'wkn',
@@ -949,7 +965,10 @@ void _importPortfolioPerformance(
   final fields = columns ?? _ppPositions(format);
   switch (format) {
     case PpCsvFormat.securities:
-      _importPpSecurities(client, rows, fields);
+      final attributes = columns == null
+          ? const <String, int>{}
+          : _attributeColumns(client, parsed.first);
+      _importPpSecurities(client, rows, fields, attributes);
     case PpCsvFormat.portfolioTransactions:
       _importPpPortfolio(client, rows, fields);
     case PpCsvFormat.prices:
@@ -1115,6 +1134,7 @@ void _importPpSecurities(
   Client client,
   List<List<String>> rows,
   Map<String, int> columns,
+  Map<String, int> attributes,
 ) {
   final created = <String>{};
   for (final row in rows) {
@@ -1127,6 +1147,7 @@ void _importPpSecurities(
         'A security needs an ISIN, a ticker, a WKN, or a name.',
       );
     }
+    final parsedAttributes = _parseAttributes(client, row, attributes);
     final note = _text(row, columns, 'note');
     final currency = _currencyOrBase(client, _text(row, columns, 'currency'));
     final existing = _lookupSecurity(
@@ -1158,6 +1179,7 @@ void _importPpSecurities(
       if (ticker != null) security.feed = 'YAHOO';
       created.add(security.uuid);
     }
+    _applyAttributes(security, parsedAttributes);
     final quote = _text(row, columns, 'quote');
     if (quote != null) {
       final dated = _text(row, columns, 'date');
@@ -1813,4 +1835,436 @@ DateTime _xtbTime(String raw) {
     int.parse(match.group(5)!),
     int.parse(match.group(6)!),
   );
+}
+
+bool _targetsSecurity(AttributeType type) {
+  final target = type.target;
+  return target == 'Security' || target.endsWith('.Security');
+}
+
+bool _isImageAttribute(AttributeType type) {
+  return (type.converterClass ?? '').endsWith('ImageConverter');
+}
+
+Map<String, int> _attributeColumns(Client client, List<String> header) {
+  final normalized = header.map((cell) => cell.trim().toLowerCase()).toList();
+  final used = <int>{};
+  for (var i = 0; i < normalized.length; i++) {
+    if (_securityLabels.containsKey(normalized[i])) used.add(i);
+  }
+  final columns = <String, int>{};
+  for (final type in client.attributeTypes) {
+    if (!_targetsSecurity(type) || _isImageAttribute(type)) continue;
+    final names = <String>[];
+    if (type.name.trim().isNotEmpty) names.add(type.name.trim().toLowerCase());
+    final label = type.columnLabel?.trim() ?? '';
+    if (label.isNotEmpty) names.add(label.toLowerCase());
+    names.add('attribute:${type.id}'.toLowerCase());
+    if (names.length == 1) names.add(type.id.toLowerCase());
+    for (final name in names) {
+      final index = normalized.indexOf(name);
+      if (index >= 0 && !used.contains(index)) {
+        columns[type.id] = index;
+        used.add(index);
+        break;
+      }
+    }
+  }
+  return columns;
+}
+
+Map<String, String> _parseAttributes(
+  Client client,
+  List<String> row,
+  Map<String, int> columns,
+) {
+  final values = <String, String>{};
+  for (final type in client.attributeTypes) {
+    final index = columns[type.id];
+    if (index == null || index >= row.length) continue;
+    final raw = row[index].trim();
+    if (raw.isEmpty) continue;
+    values[type.id] = _storeAttribute(type, raw);
+  }
+  return values;
+}
+
+void _applyAttributes(Security security, Map<String, String> values) {
+  for (final entry in values.entries) {
+    if (security.attributes[entry.key] == entry.value) continue;
+    security.attributes[entry.key] = entry.value;
+  }
+}
+
+String _storeAttribute(AttributeType type, String raw) {
+  final converter = (type.converterClass ?? '').split(r'$').last;
+  switch (converter) {
+    case 'PercentConverter':
+      final number = _plainNumber(raw.replaceAll('%', ''));
+      if (number == null) {
+        throw CsvImportException('Could not read ${type.name} "$raw".');
+      }
+      return 'double:${_doubleText(number / 100)}';
+    case 'PercentPlainConverter':
+      final number = _plainNumber(raw.replaceAll('%', ''));
+      if (number == null) {
+        throw CsvImportException('Could not read ${type.name} "$raw".');
+      }
+      return 'double:${_doubleText(number)}';
+    case 'BooleanConverter':
+      switch (raw.trim().toLowerCase()) {
+        case 'true':
+        case 'yes':
+        case 'ja':
+          return 'boolean:true';
+        case 'false':
+        case 'no':
+        case 'nein':
+          return 'boolean:false';
+        default:
+          throw CsvImportException('Could not read ${type.name} "$raw".');
+      }
+    case 'AmountConverter':
+    case 'AmountPlainConverter':
+      return 'long:${_scaled(raw, moneyScale)}';
+    case 'QuoteConverter':
+    case 'ShareConverter':
+      return 'long:${_scaled(raw, quoteScale)}';
+    case 'DateConverter':
+      final date = _date(raw);
+      final month = date.month.toString().padLeft(2, '0');
+      final day = date.day.toString().padLeft(2, '0');
+      return 'date:${date.year}-$month-$day';
+    default:
+      return raw.trim();
+  }
+}
+
+double? _plainNumber(String raw) {
+  try {
+    return _scaled(raw, quoteScale) / quoteFactor;
+  } on FormatException {
+    return null;
+  }
+}
+
+String _doubleText(double value) {
+  var text = value.toStringAsFixed(10);
+  text = text.replaceFirst(RegExp(r'0+$'), '');
+  text = text.replaceFirst(RegExp(r'\.$'), '');
+  return text;
+}
+
+class _CsvPreset {
+  _CsvPreset({
+    required this.label,
+    required this.target,
+    required this.delimiter,
+    required this.skipLines,
+    required this.header,
+    required this.columns,
+  });
+
+  final String label;
+  final String target;
+  final String delimiter;
+  final int skipLines;
+  final bool header;
+  final List<_PresetColumn> columns;
+}
+
+class _PresetColumn {
+  _PresetColumn({this.label, this.field, this.format});
+
+  final String? label;
+  final String? field;
+  final String? format;
+}
+
+List<_CsvPreset>? _cachedPresets;
+
+List<_CsvPreset> _presets() {
+  return _cachedPresets ??= [
+    for (final item in jsonDecode(portfolioPerformanceCsvPresets) as List)
+      _CsvPreset(
+        label: (item as Map)['label'] as String? ?? '',
+        target: item['target'] as String? ?? '',
+        delimiter: item['delimiter'] as String? ?? ',',
+        skipLines: item['skipLines'] as int? ?? 0,
+        header: item['isFirstLineHeader'] as bool? ?? true,
+        columns: [
+          for (final column in item['columns'] as List)
+            _PresetColumn(
+              label: (column as Map)['label'] as String?,
+              field: column['field'] as String?,
+              format: column['format'] as String?,
+            ),
+        ],
+      ),
+  ];
+}
+
+_CsvPreset? _matchPreset(String csv) {
+  _CsvPreset? best;
+  var score = 0;
+  for (final preset in _presets()) {
+    if (!preset.header || preset.delimiter.isEmpty) continue;
+    final rows = _rows(csv, preset.delimiter);
+    if (rows.length <= preset.skipLines) continue;
+    final header = rows[preset.skipLines];
+    if (header.length < preset.columns.length) continue;
+    var matches = 0;
+    var ok = true;
+    for (var i = 0; i < preset.columns.length; i++) {
+      final label = preset.columns[i].label?.trim();
+      if (label == null || label.isEmpty) continue;
+      final cell = header[i].trim().replaceAll('\uFEFF', '');
+      if (cell != label) {
+        ok = false;
+        break;
+      }
+      matches++;
+    }
+    if (ok && matches > score) {
+      best = preset;
+      score = matches;
+    }
+  }
+  return score >= 3 ? best : null;
+}
+
+void _importPreset(Client client, String csv, _CsvPreset preset) {
+  final rows = _rows(csv, preset.delimiter);
+  final start = preset.skipLines + (preset.header ? 1 : 0);
+  if (start >= rows.length) {
+    throw CsvImportException('The CSV has no rows.');
+  }
+  final fields = <String, int>{};
+  for (var i = 0; i < preset.columns.length; i++) {
+    final field = preset.columns[i].field;
+    if (field != null && !fields.containsKey(field)) fields[field] = i;
+  }
+  for (final row in rows.skip(start)) {
+    if (row.every((cell) => cell.trim().isEmpty)) continue;
+    final type = _presetType(preset, row, fields);
+    if (type == 'TRANSFER_IN' || type == 'TRANSFER_OUT') continue;
+    final currency =
+        (_presetCell(row, fields, 'currency').isEmpty
+                ? client.baseCurrency
+                : _presetCell(row, fields, 'currency'))
+            .toUpperCase();
+    final amount = _scaled(_presetCell(row, fields, 'value'), moneyScale).abs();
+    final shares = _scaled(
+      _presetCell(row, fields, 'shares'),
+      shareScale,
+    ).abs();
+    final fees = _scaled(_presetCell(row, fields, 'fees'), moneyScale).abs();
+    final taxes = _scaled(_presetCell(row, fields, 'taxes'), moneyScale).abs();
+    final note = _presetCell(row, fields, 'note');
+    final date = _presetTradeDate(preset, row, fields);
+    final account = _account(
+      client,
+      _presetCell(row, fields, 'account'),
+      currency,
+    );
+    final portfolioName = _presetCell(row, fields, 'portfolio');
+    final security = _presetSecurity(client, row, fields, currency);
+    if (type == 'BUY' || type == 'SELL' || preset.target == 'portfolio') {
+      if (security == null) {
+        throw CsvImportException(
+          'A portfolio row needs an ISIN, a ticker, a WKN, or a name.',
+        );
+      }
+      if (shares == 0) {
+        throw CsvImportException('A portfolio row needs a number of shares.');
+      }
+      final portfolio = _portfolio(
+        client,
+        portfolioName.isEmpty ? 'CSV portfolio' : portfolioName,
+        account,
+      );
+      addTrade(
+        client,
+        portfolio: portfolio,
+        account: account,
+        security: security,
+        type: type == 'SELL'
+            ? PortfolioTransactionType.sell
+            : PortfolioTransactionType.buy,
+        date: date,
+        shares: shares,
+        amount: amount,
+        fees: fees,
+        taxes: taxes,
+        note: note.isEmpty ? null : note,
+        enforceHoldings: false,
+      );
+    } else {
+      if (amount == 0) {
+        throw CsvImportException('A transaction needs an amount.');
+      }
+      addCashTransaction(
+        client,
+        account: account,
+        type: _presetCash(type),
+        date: date,
+        amount: amount,
+        security: type == 'DIVIDENDS' ? security : null,
+        tax: taxes,
+        fee: fees,
+        note: note.isEmpty ? null : note,
+      );
+    }
+    _presetQuote(security, preset, row, fields);
+  }
+}
+
+String _presetType(
+  _CsvPreset preset,
+  List<String> row,
+  Map<String, int> fields,
+) {
+  if (preset.target == 'portfolio') return 'BUY';
+  final index = fields['type'];
+  if (index == null) {
+    throw CsvImportException('This preset has no transaction type.');
+  }
+  final raw = index < row.length ? row[index].trim() : '';
+  final mapped = _mapPresetType(raw, preset.columns[index].format);
+  if (mapped == null) {
+    throw CsvImportException('Could not read the transaction type "$raw".');
+  }
+  return mapped;
+}
+
+String? _mapPresetType(String raw, String? format) {
+  if (raw.isEmpty || format == null) return null;
+  for (final part in format.split(';')) {
+    final eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    final code = part.substring(0, eq);
+    final pattern = part.substring(eq + 1);
+    final expression = pattern.startsWith('^') ? pattern : '^(?:$pattern)\$';
+    if (RegExp(expression).hasMatch(raw)) return code;
+  }
+  return null;
+}
+
+String _presetCell(List<String> row, Map<String, int> fields, String field) {
+  final index = fields[field];
+  if (index == null || index >= row.length) return '';
+  return row[index].trim();
+}
+
+DateTime _presetTradeDate(
+  _CsvPreset preset,
+  List<String> row,
+  Map<String, int> fields,
+) {
+  final date = _presetCell(row, fields, 'date');
+  if (date.isNotEmpty) {
+    return _presetDate(date, _fieldFormat(preset, fields, 'date'));
+  }
+  final quoteDate = _presetCell(row, fields, 'date-quote');
+  if (quoteDate.isNotEmpty) {
+    return _presetDate(quoteDate, _fieldFormat(preset, fields, 'date-quote'));
+  }
+  throw CsvImportException('A transaction needs a date.');
+}
+
+String? _fieldFormat(_CsvPreset preset, Map<String, int> fields, String field) {
+  final index = fields[field];
+  if (index == null) return null;
+  return preset.columns[index].format;
+}
+
+DateTime _presetDate(String raw, String? format) {
+  final twoDigit =
+      format != null && format.contains('yy') && !format.contains('yyyy');
+  if (twoDigit) {
+    final match = RegExp(
+      r'^(\d{1,2})[./](\d{1,2})[./](\d{2})$',
+    ).firstMatch(raw.trim());
+    if (match != null) {
+      final yy = int.parse(match.group(3)!);
+      final year = yy >= 70 ? 1900 + yy : 2000 + yy;
+      return DateTime.utc(
+        year,
+        int.parse(match.group(2)!),
+        int.parse(match.group(1)!),
+      );
+    }
+  }
+  return _date(raw);
+}
+
+Security? _presetSecurity(
+  Client client,
+  List<String> row,
+  Map<String, int> fields,
+  String currency,
+) {
+  final isin = _presetCell(row, fields, 'isin').toUpperCase();
+  final ticker = _presetCell(row, fields, 'ticker');
+  final wkn = _presetCell(row, fields, 'wkn');
+  final name = _presetCell(row, fields, 'name');
+  if (isin.isEmpty && ticker.isEmpty && wkn.isEmpty && name.isEmpty) {
+    return null;
+  }
+  final existing = _lookupSecurity(
+    client,
+    isin: isin.isEmpty ? null : isin,
+    ticker: ticker.isEmpty ? null : ticker,
+    wkn: wkn.isEmpty ? null : wkn,
+    name: name.isEmpty ? null : name,
+  );
+  if (existing != null) return existing;
+  final key = isin.isNotEmpty
+      ? isin
+      : ticker.isNotEmpty
+      ? ticker
+      : wkn.isNotEmpty
+      ? wkn
+      : name;
+  return addSecurity(
+    client,
+    name: name.isEmpty ? 'Imported security: $key' : name,
+    currency: currency,
+    isin: isin.isEmpty ? null : isin,
+    tickerSymbol: ticker.isEmpty ? null : ticker,
+    wkn: wkn.isEmpty ? null : wkn,
+  );
+}
+
+AccountTransactionType _presetCash(String type) {
+  return switch (type) {
+    'DEPOSIT' => AccountTransactionType.deposit,
+    'REMOVAL' => AccountTransactionType.removal,
+    'INTEREST' => AccountTransactionType.interest,
+    'INTEREST_CHARGE' => AccountTransactionType.interestCharge,
+    'DIVIDENDS' => AccountTransactionType.dividends,
+    'FEES' => AccountTransactionType.fees,
+    'FEES_REFUND' => AccountTransactionType.feesRefund,
+    'TAXES' => AccountTransactionType.taxes,
+    'TAX_REFUND' => AccountTransactionType.taxRefund,
+    _ => throw CsvImportException(
+      'Could not read the transaction type "$type".',
+    ),
+  };
+}
+
+void _presetQuote(
+  Security? security,
+  _CsvPreset preset,
+  List<String> row,
+  Map<String, int> fields,
+) {
+  if (security == null) return;
+  final quote = _presetCell(row, fields, 'quote');
+  if (quote.isEmpty) return;
+  final dated = _presetCell(row, fields, 'date-quote');
+  final date = dated.isEmpty
+      ? _presetTradeDate(preset, row, fields)
+      : _presetDate(dated, _fieldFormat(preset, fields, 'date-quote'));
+  _putPrice(security, date, _scaled(quote, quoteScale).abs());
 }
