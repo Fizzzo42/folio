@@ -21,7 +21,7 @@ class StatementImportException implements Exception {
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
 /// Baader Bank, DAB, GENO Broker, Tradegate, Revolut, and Swissquote
-/// (including Yuh), PostFinance, UBS, and neon each have a reader. A statement can
+/// (including Yuh), PostFinance, UBS, neon, and DEGIRO each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -187,6 +187,9 @@ List<_Booking> _parseStatement(String text) {
   if (text.contains('TRADE REPUBLIC')) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
+  }
+  if (text.contains('www.degiro.de') || text.contains('flatexDEGIRO')) {
+    return _degiro(text);
   }
   if (text.contains('neon Switzerland AG')) return _neon(text);
   if (text.contains('UBS Switzerland AG')) return _ubs(text);
@@ -1521,6 +1524,87 @@ Security _statementSecurity(Client client, _Booking booking) {
     isin: isin,
     wkn: wkn,
     tickerSymbol: booking.ticker,
+  );
+}
+
+List<_Booking> _degiro(String text) {
+  if (text.contains('Dividend note')) return [_degiroDividend(text)];
+  if (text.contains('Kontoauszug')) return _degiroDeposits(text);
+  throw StatementImportException(
+    'This DEGIRO statement is not a dividend note or an account statement.',
+  );
+}
+
+List<_Booking> _degiroDeposits(String text) {
+  final rows = RegExp(
+    r'^(\d{2})-(\d{2})-(\d{4}) \d{2}:\d{2} Einzahlung ([A-Z]{3}) ([\d.,]+)',
+    multiLine: true,
+  ).allMatches(text);
+  if (rows.isEmpty) {
+    throw StatementImportException(
+      'This DEGIRO account statement has no deposit.',
+    );
+  }
+  return [
+    for (final row in rows)
+      _Booking(
+        kind: _StatementKind.deposit,
+        date: _dmy(row.group(1)!, row.group(2)!, row.group(3)!),
+        name: '',
+        shares: 0,
+        amount: _scaled(row.group(5)!, moneyScale),
+        currency: row.group(4)!,
+      ),
+  ];
+}
+
+_Booking _degiroDividend(String text) {
+  final name = RegExp(
+    r'^Security name: (.+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  final isin = RegExp(
+    r'^Security ISIN: ([A-Z]{2}[A-Z0-9]{9}[0-9])$',
+    multiLine: true,
+  ).firstMatch(text);
+  final paid = RegExp(
+    r'^Dividend date \(Pay date\): (\d{4})-(\d{2})-(\d{2})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final ex = RegExp(
+    r'^Ex date: (\d{4})-(\d{2})-(\d{2})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final figures = RegExp(
+    r'^([\d.,]+) [\d.,]+ ([\d.,]+) (-?[\d.,]+) ([\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (name == null || isin == null || paid == null || figures == null) {
+    throw StatementImportException(
+      'This DEGIRO dividend is missing the security, the shares, or the amount.',
+    );
+  }
+  return _Booking(
+    kind: _StatementKind.dividend,
+    date: DateTime.utc(
+      int.parse(paid.group(1)!),
+      int.parse(paid.group(2)!),
+      int.parse(paid.group(3)!),
+    ),
+    name: name.group(1)!.trim(),
+    shares: _scaled(figures.group(1)!, shareScale),
+    amount: _scaled(figures.group(4)!, moneyScale),
+    currency: figures.group(5)!,
+    securityCurrency: figures.group(5),
+    isin: isin.group(1),
+    exDate: ex == null
+        ? null
+        : DateTime.utc(
+            int.parse(ex.group(1)!),
+            int.parse(ex.group(2)!),
+            int.parse(ex.group(3)!),
+          ),
+    tax: _scaled(figures.group(3)!.replaceAll('-', ''), moneyScale),
   );
 }
 

@@ -2690,6 +2690,23 @@ date,USD,CHF
       taxes: 0,
       date: DateTime.utc(2025, 12, 4),
     );
+    expectCash(
+      'degiro_kontoauszug01.txt',
+      type: AccountTransactionType.deposit,
+      amount: 35000,
+      date: DateTime.utc(2017, 8, 2),
+    );
+    expectDividend(
+      'degiro_dividende01.txt',
+      isin: 'GB00B03MLX29',
+      currency: 'EUR',
+      name: 'ROYAL DUTCH SHELLA',
+      shares: 20 * shareFactor,
+      amount: 241,
+      taxes: 43,
+      date: DateTime.utc(2020, 6, 22),
+      exDate: DateTime.utc(2020, 5, 14),
+    );
   });
 }
 
