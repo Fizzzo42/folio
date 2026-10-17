@@ -21,7 +21,7 @@ class StatementImportException implements Exception {
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
 /// Baader Bank, DAB, GENO Broker, Tradegate, Revolut, and Swissquote
-/// (including Yuh), PostFinance, and UBS each have a reader. A statement can
+/// (including Yuh), PostFinance, UBS, and neon each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -188,6 +188,7 @@ List<_Booking> _parseStatement(String text) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
   }
+  if (text.contains('neon Switzerland AG')) return _neon(text);
   if (text.contains('UBS Switzerland AG')) return _ubs(text);
   if (text.contains('PostFinance AG') || text.contains('hat PostFinance')) {
     return _swissquote(text);
@@ -1521,6 +1522,36 @@ Security _statementSecurity(Client client, _Booking booking) {
     wkn: wkn,
     tickerSymbol: booking.ticker,
   );
+}
+
+List<_Booking> _neon(String text) {
+  final rows = RegExp(
+    r'^(\d{2})\.(\d{2})\.(\d{4}) Fund (buy|sell) \d{2}\.\d{2}\.\d{4}\s+([\d.]+).*\n(.+)\nSecur\.Nr\. \d/([\d,]+) Secur\. Cur ([A-Z]{3})\nUnit ([\d.]+)',
+    multiLine: true,
+  ).allMatches(text);
+  if (rows.isEmpty) {
+    throw StatementImportException(
+      'This neon statement has no fund buy or sell.',
+    );
+  }
+  return [
+    for (final row in rows)
+      _Booking(
+        kind: row.group(4) == 'sell' ? _StatementKind.sell : _StatementKind.buy,
+        date: _dmy(row.group(1)!, row.group(2)!, row.group(3)!),
+        name: row.group(6)!.trim(),
+        shares: parseScaled(row.group(9)!, shareScale),
+        amount: _swiss(row.group(5)!, moneyScale).abs(),
+        currency: row.group(8)!,
+        securityCurrency: row.group(8),
+        wkn: _neonWkn(row.group(7)!),
+      ),
+  ];
+}
+
+String _neonWkn(String raw) {
+  final digits = raw.replaceAll(',', '').replaceFirst(RegExp(r'^0+'), '');
+  return digits.isEmpty ? '0' : digits;
 }
 
 List<_Booking> _ubs(String text) {

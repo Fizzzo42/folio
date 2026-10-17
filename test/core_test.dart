@@ -2622,6 +2622,74 @@ date,USD,CHF
       date: DateTime.utc(2021, 12, 28),
       exDate: DateTime.utc(2021, 12, 3),
     );
+    expectTrade(
+      'neon_buy01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      wkn: '39462806',
+      currency: 'CHF',
+      name: 'Sc Inv.II Mo.Re.Opp',
+      shares: parseScaled('0.102347', shareScale),
+      amount: 1000,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2025, 11, 24),
+    );
+    expectTrade(
+      'neon_buy01.txt',
+      index: 1,
+      securityIndex: 1,
+      type: PortfolioTransactionType.buy,
+      wkn: '21580471',
+      currency: 'CHF',
+      name: 'Sc Ind EqLar Cap CH',
+      shares: parseScaled('2.657624', shareScale),
+      amount: 48000,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2025, 11, 24),
+    );
+    expectTrade(
+      'neon_buy01.txt',
+      index: 2,
+      securityIndex: 2,
+      type: PortfolioTransactionType.buy,
+      wkn: '13250189',
+      currency: 'CHF',
+      name: 'Sc Eq S&Mid Caps CH',
+      shares: parseScaled('0.351181', shareScale),
+      amount: 12000,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2025, 11, 24),
+    );
+    expectTrade(
+      'neon_sell01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      wkn: '11704490',
+      currency: 'CHF',
+      name: 'Sc Ind Eq Wo.ex.CH',
+      shares: parseScaled('0.000439', shareScale),
+      amount: 15,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2025, 12, 4),
+    );
+    expectTrade(
+      'neon_sell01.txt',
+      index: 3,
+      securityIndex: 3,
+      type: PortfolioTransactionType.sell,
+      wkn: '21580471',
+      currency: 'CHF',
+      name: 'Sc Ind EqLar Cap CH',
+      shares: parseScaled('0.001239', shareScale),
+      amount: 23,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2025, 12, 4),
+    );
   });
 }
 
