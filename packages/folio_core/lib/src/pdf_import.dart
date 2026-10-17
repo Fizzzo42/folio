@@ -45,48 +45,65 @@ void importBrokerStatement(Client client, String text) {
 }
 
 void _book(Client client, _Booking booking) {
-  if (booking.amount <= 0) {
+  final delivery =
+      booking.kind == _StatementKind.deliveryIn ||
+      booking.kind == _StatementKind.deliveryOut;
+  final cash =
+      booking.kind == _StatementKind.interest ||
+      booking.kind == _StatementKind.fee ||
+      booking.kind == _StatementKind.tax ||
+      booking.kind == _StatementKind.taxRefund ||
+      booking.kind == _StatementKind.deposit ||
+      booking.kind == _StatementKind.removal;
+  if (booking.amount < 0 || (booking.amount == 0 && !delivery)) {
     throw StatementImportException('The statement amount is missing.');
   }
+  final identified = booking.isin != null || booking.wkn != null;
+  final security = delivery || !cash || identified
+      ? _statementSecurity(client, booking)
+      : null;
+  if (delivery) {
+    addDelivery(
+      client,
+      portfolio: _portfolio(client, _account(client, booking.currency)),
+      security: security!,
+      type: booking.kind == _StatementKind.deliveryIn
+          ? PortfolioTransactionType.deliveryInbound
+          : PortfolioTransactionType.deliveryOutbound,
+      date: booking.date,
+      shares: booking.shares,
+      amount: booking.amount,
+      currency: booking.currency,
+      taxes: booking.tax,
+      fees: booking.fees,
+      note: 'Imported statement',
+    );
+    return;
+  }
   final account = _account(client, booking.currency);
-  if (booking.kind == _StatementKind.interest ||
-      booking.kind == _StatementKind.fee) {
+  if (cash) {
     addCashTransaction(
       client,
       account: account,
-      type: booking.kind == _StatementKind.fee
-          ? AccountTransactionType.fees
-          : AccountTransactionType.interest,
+      type: switch (booking.kind) {
+        _StatementKind.fee => AccountTransactionType.fees,
+        _StatementKind.tax => AccountTransactionType.taxes,
+        _StatementKind.taxRefund => AccountTransactionType.taxRefund,
+        _StatementKind.deposit => AccountTransactionType.deposit,
+        _StatementKind.removal => AccountTransactionType.removal,
+        _ => AccountTransactionType.interest,
+      },
       date: booking.date,
       amount: booking.amount,
+      security: security,
+      shares: security == null ? 0 : booking.shares,
       tax: booking.tax,
       fee: booking.fees,
       note: 'Imported statement',
     );
     return;
   }
-  final isin = booking.isin;
-  final wkn = booking.wkn;
-  Security? existing;
-  for (final security in client.securities) {
-    if (isin != null && security.isin == isin) {
-      existing = security;
-      break;
-    }
-    if (isin == null && wkn != null && security.wkn == wkn) {
-      existing = security;
-      break;
-    }
-  }
-  final security =
-      existing ??
-      addSecurity(
-        client,
-        name: booking.name,
-        currency: booking.securityCurrencyOrSettlement,
-        isin: isin,
-        wkn: booking.wkn,
-      );
+  final held = security!;
   if (booking.kind == _StatementKind.dividend) {
     addCashTransaction(
       client,
@@ -94,7 +111,7 @@ void _book(Client client, _Booking booking) {
       type: AccountTransactionType.dividends,
       date: booking.date,
       amount: booking.amount,
-      security: security,
+      security: held,
       shares: booking.shares,
       exDate: booking.exDate,
       tax: booking.tax,
@@ -103,9 +120,9 @@ void _book(Client client, _Booking booking) {
     );
     return;
   }
-  if (security.currency != account.currency) {
+  if (held.currency != account.currency) {
     throw StatementImportException(
-      '${security.label} is in ${security.currency}, and this statement settles in ${account.currency}.',
+      '${held.label} is in ${held.currency}, and this statement settles in ${account.currency}.',
     );
   }
   if (booking.shares <= 0) {
@@ -117,7 +134,7 @@ void _book(Client client, _Booking booking) {
     client,
     portfolio: _portfolio(client, account),
     account: account,
-    security: security,
+    security: held,
     type: booking.kind == _StatementKind.buy
         ? PortfolioTransactionType.buy
         : PortfolioTransactionType.sell,
@@ -164,7 +181,10 @@ class _Booking {
 }
 
 List<_Booking> _parseStatement(String text) {
-  if (text.contains('TRADE REPUBLIC')) return [_tradeRepublic(text)];
+  if (text.contains('TRADE REPUBLIC')) {
+    if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
+    return [_tradeRepublic(text)];
+  }
   if (text.contains('Baader Bank')) return [_baader(text)];
   if (text.contains('Scalable Capital')) return [_scalable(text)];
   if (text.contains('ING-DiBa') || text.contains('ING DiBa'))
@@ -191,6 +211,7 @@ List<_Booking> _parseStatement(String text) {
 }
 
 _Booking _tradeRepublic(String text) {
+  if (text.contains('STEUERABRECHNUNG')) return _tradeRepublicTax(text);
   final trade = RegExp(
     r'(Kauf|Verkauf) am (\d{2})\.(\d{2})\.(\d{4})',
   ).firstMatch(text);
@@ -537,6 +558,10 @@ _Booking _dkbIncome(String text) {
 }
 
 _Booking _consors(String text) {
+  if (text.contains('UEBERTRAG EINGANG') ||
+      text.contains('UEBERTRAG AUSGANG')) {
+    return _consorsTransfer(text);
+  }
   if (text.contains('DIVIDENDENGUTSCHRIFT')) return _consorsDividend(text);
   final when = RegExp(
     r'(KAUF|VERKAUF) AM (\d{2})\.(\d{2})\.(\d{4})',
@@ -685,8 +710,12 @@ _Booking _flatexDividend(String text) {
   );
 }
 
-bool _isCommerzbank(String text) =>
-    text.replaceAll(RegExp(r'\s+'), '').contains('COMMERZBANK');
+bool _isCommerzbank(String text) {
+  final compact = text.replaceAll(RegExp(r'\s+'), '');
+  return compact.contains('COMMERZBANK') ||
+      (compact.contains('Commerzbank') &&
+          text.contains('Steuerliche Behandlung'));
+}
 
 /// Puts a space back before an uppercase letter that follows a lowercase one.
 String _breakSpacedWords(String token) {
@@ -762,6 +791,9 @@ String _collapseLetterSpacing(String text) {
 
 List<_Booking> _commerzbank(String text) {
   final body = _collapseLetterSpacing(text);
+  if (body.contains('Steuerliche Behandlung')) {
+    return [_commerzbankTax(body)];
+  }
   if (body.contains('Ertragsgutschrift') ||
       body.contains('Gutschrift fälliger')) {
     return [_commerzbankDividend(body)];
@@ -1110,6 +1142,7 @@ bool _stopsName(String line) {
 }
 
 List<_Booking> _gattung(String text) {
+  if (text.contains('Registrierungsgebühr')) return [_onvistaFee(text)];
   final anchors = RegExp(
     'Gattungsbezeichnung ISIN',
   ).allMatches(text).map((match) => match.start).toList();
@@ -1444,7 +1477,194 @@ Uint8List statementPdf(String text, {bool compress = true}) {
   return Uint8List.fromList([...body, ...payload, ...tail]);
 }
 
-enum _StatementKind { buy, sell, dividend, interest, fee }
+enum _StatementKind {
+  buy,
+  sell,
+  dividend,
+  interest,
+  fee,
+  tax,
+  taxRefund,
+  deposit,
+  removal,
+  deliveryIn,
+  deliveryOut,
+}
+
+Security _statementSecurity(Client client, _Booking booking) {
+  final isin = booking.isin;
+  final wkn = booking.wkn;
+  for (final security in client.securities) {
+    if (isin != null && security.isin == isin) return security;
+    if (isin == null && wkn != null && security.wkn == wkn) return security;
+  }
+  return addSecurity(
+    client,
+    name: booking.name,
+    currency: booking.securityCurrencyOrSettlement,
+    isin: isin,
+    wkn: wkn,
+  );
+}
+
+List<_Booking> _tradeRepublicStatement(String text) {
+  final currency =
+      RegExp(r'BETRAG IN ([A-Z]{3})').firstMatch(text)?.group(1) ?? 'EUR';
+  final rows = RegExp(
+    r'^(\d{2}\.\d{2}\.\d{4}|\d{4}-\d{2}-\d{2}) (Accepted PayIn|Einzahlung akzeptiert|Customer .+ inpayed net|Auszahlung an Referenzkonto|Steueroptimierung|Your interest payment).* (-?[\d.]+,\d+)\s*$',
+    multiLine: true,
+  );
+  final bookings = <_Booking>[];
+  for (final row in rows.allMatches(text)) {
+    final parts = row.group(1)!.split(RegExp(r'[.\-]'));
+    final iso = row.group(1)!.contains('-');
+    final label = row.group(2)!;
+    final kind = label.startsWith('Auszahlung')
+        ? _StatementKind.removal
+        : label == 'Steueroptimierung'
+        ? _StatementKind.taxRefund
+        : label == 'Your interest payment'
+        ? _StatementKind.interest
+        : _StatementKind.deposit;
+    bookings.add(
+      _Booking(
+        kind: kind,
+        date: iso
+            ? DateTime.utc(
+                int.parse(parts[0]),
+                int.parse(parts[1]),
+                int.parse(parts[2]),
+              )
+            : _dmy(parts[0], parts[1], parts[2]),
+        name: '',
+        shares: 0,
+        amount: _money(row.group(3)!).abs(),
+        currency: currency,
+      ),
+    );
+  }
+  if (bookings.isEmpty) {
+    throw StatementImportException(
+      'This Trade Republic account statement has no cash booking Folio can read.',
+    );
+  }
+  return bookings;
+}
+
+_Booking _tradeRepublicTax(String text) {
+  final booked = RegExp(
+    r'(\d{2})\.(\d{2})\.(\d{4})\s+([\d.]+,\d{2})(?:\s+EUR)?\s*$',
+    multiLine: true,
+  ).allMatches(text).lastOrNull;
+  if (booked == null) {
+    throw StatementImportException(
+      'This Trade Republic tax statement is missing the settlement.',
+    );
+  }
+  final holding = RegExp(
+    r'^(.+?)\s+(\d+(?:,\d+)?)\s+Stk\.',
+    multiLine: true,
+  ).firstMatch(text);
+  var name = holding?.group(1)?.trim() ?? '';
+  if (holding != null) {
+    final lines = text.split('\n');
+    final index = lines.indexWhere((line) => line.contains('Stk.'));
+    if (index >= 0 && index + 1 < lines.length) {
+      final extra = lines[index + 1].trim();
+      if (extra.isNotEmpty && !extra.startsWith('ISIN')) {
+        name = '$name $extra'.trim();
+      }
+    }
+  }
+  return _Booking(
+    kind: _StatementKind.taxRefund,
+    date: _dmy(booked.group(1)!, booked.group(2)!, booked.group(3)!),
+    name: name,
+    isin: _isin(text),
+    shares: holding == null ? 0 : _scaled(holding.group(2)!, shareScale),
+    amount: _money(booked.group(4)!).abs(),
+    currency: 'EUR',
+  );
+}
+
+_Booking _commerzbankTax(String body) {
+  final security = RegExp(
+    r'Stk\.\s*-?([\d.,]+)\s+(.+?)\s*,\s*WKN\s*/\s*ISIN:\s*([A-Z0-9]+)\s*/\s*([A-Z]{2}[A-Z0-9]{9}\d)',
+  ).firstMatch(body);
+  final tax = RegExp(
+    r'abgeführte Steuern\s+EUR\s+(-?[\d.]+,\d{2})',
+  ).firstMatch(body);
+  final when = RegExp(r'vom\s+(\d{2})\.(\d{2})\.(\d{4})').firstMatch(body);
+  if (security == null || tax == null || when == null) {
+    throw StatementImportException(
+      'This Commerzbank tax statement is missing the security or the tax.',
+    );
+  }
+  return _Booking(
+    kind: _StatementKind.tax,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: security.group(2)!.trim(),
+    wkn: security.group(3),
+    isin: security.group(4),
+    shares: _scaled(security.group(1)!, shareScale).abs(),
+    amount: _money(tax.group(1)!).abs(),
+    currency: 'EUR',
+  );
+}
+
+_Booking _consorsTransfer(String text) {
+  final inbound = text.contains('UEBERTRAG EINGANG');
+  final when = RegExp(
+    r'UEBERTRAG (?:EINGANG|AUSGANG)\s+(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final security = RegExp(r'^(.+)\s+([A-Z0-9]{6})\s*$', multiLine: true)
+      .allMatches(text)
+      .where((match) {
+        final line = match.group(0)!;
+        return !line.startsWith('Bezeichnung') &&
+            !line.startsWith('Belegnummer');
+      })
+      .lastOrNull;
+  final shares = RegExp(r'^ST\s+([\d.,]+)', multiLine: true).firstMatch(text);
+  if (when == null || security == null || shares == null) {
+    throw StatementImportException(
+      'This Consorsbank transfer is missing the security or the shares.',
+    );
+  }
+  return _Booking(
+    kind: inbound ? _StatementKind.deliveryIn : _StatementKind.deliveryOut,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: security.group(1)!.trim(),
+    wkn: security.group(2),
+    shares: _scaled(shares.group(1)!, shareScale).abs(),
+    amount: 0,
+    currency: 'EUR',
+  );
+}
+
+_Booking _onvistaFee(String text) {
+  final named = RegExp(
+    r'Gattungsbezeichnung ISIN\s*\n(.+?)\s+([A-Z]{2}[A-Z0-9]{9}\d)',
+  ).firstMatch(text);
+  final shares = RegExp(r'STK\s+([\d.,]+)').firstMatch(text);
+  final charge = RegExp(
+    r'(\d{2})\.(\d{2})\.(\d{4})\s+\d+\s+EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(text);
+  if (named == null || shares == null || charge == null) {
+    throw StatementImportException(
+      'This onvista fee is missing the security or the amount.',
+    );
+  }
+  return _Booking(
+    kind: _StatementKind.fee,
+    date: _dmy(charge.group(1)!, charge.group(2)!, charge.group(3)!),
+    name: named.group(1)!.trim(),
+    isin: named.group(2),
+    shares: _scaled(shares.group(1)!, shareScale).abs(),
+    amount: _money(charge.group(4)!).abs(),
+    currency: 'EUR',
+  );
+}
 
 _StatementKind _kind(String text) {
   if (text.contains('Wertpapierkauf') || text.contains('Wertpapier-Kauf')) {

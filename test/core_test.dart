@@ -1647,6 +1647,102 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
   );
 
   test(
+    'tax vouchers, transfers, fees, and account statements match the fixtures',
+    () {
+      Client read(String file) {
+        final client = Client(baseCurrency: 'EUR');
+        importBrokerStatement(
+          client,
+          _fixtureText('assets/samples/statements/$file'),
+        );
+        return client;
+      }
+
+      final tax = read('commerzbank_steuerbehandlung_verkauf01.txt');
+      expect(tax.securities.single.isin, 'LU0321021155');
+      expect(tax.securities.single.wkn, 'A0M16S');
+      expect(tax.securities.single.name, 'VERMOEGENSMA.BALANCE A EO');
+      final voucher = tax.accounts.single.transactions.single;
+      expect(voucher.type, AccountTransactionType.taxes);
+      expect(voucher.date, DateTime.utc(2021, 2, 17));
+      expect(voucher.amount, 2731);
+      expect(voucher.shares, parseScaled('10.195', shareScale));
+      expect(tax.portfolios, isEmpty);
+
+      final refund = read('traderepublic_steuerabrechnung01.txt');
+      expect(refund.securities, isEmpty);
+      final credit = refund.accounts.single.transactions.single;
+      expect(credit.type, AccountTransactionType.taxRefund);
+      expect(credit.date, DateTime.utc(2020, 11, 23));
+      expect(credit.amount, 426);
+
+      final refunded = read('traderepublic_steuerabrechnung02.txt');
+      expect(refunded.securities.single.isin, 'DE000HS33QJ0');
+      expect(
+        refunded.securities.single.name,
+        'HSBC Trinkaus & Burkhardt GmbH TurboC O.End salesfor',
+      );
+      final usTax = refunded.accounts.single.transactions.single;
+      expect(usTax.type, AccountTransactionType.taxRefund);
+      expect(usTax.date, DateTime.utc(2024, 4, 11));
+      expect(usTax.amount, 221);
+      expect(usTax.shares, 400 * shareFactor);
+
+      final statement = read('traderepublic_kontoauszug01.txt');
+      expect(statement.securities, isEmpty);
+      final deposits = statement.accounts.single.transactions;
+      expect(deposits.map((tx) => tx.type), [
+        AccountTransactionType.deposit,
+        AccountTransactionType.deposit,
+        AccountTransactionType.deposit,
+        AccountTransactionType.deposit,
+        AccountTransactionType.deposit,
+      ]);
+      expect(deposits.map((tx) => tx.amount), [15000, 5000, 5000, 5000, 5000]);
+      expect(deposits.map((tx) => tx.date), [
+        DateTime.utc(2020, 4, 15),
+        DateTime.utc(2020, 4, 27),
+        DateTime.utc(2020, 5, 11),
+        DateTime.utc(2020, 6, 2),
+        DateTime.utc(2020, 6, 10),
+      ]);
+
+      final inbound = read('consorsbank_uebertrag_eingang01.txt');
+      expect(inbound.securities.single.wkn, '510440');
+      expect(
+        inbound.securities.single.name,
+        'ATOSS SOFTWARE AG INHABER-AKTIEN O.N.',
+      );
+      final received = inbound.portfolios.single.transactions.single;
+      expect(received.type, PortfolioTransactionType.deliveryInbound);
+      expect(received.date, DateTime.utc(2022, 4, 22));
+      expect(received.shares, 333 * shareFactor);
+      expect(received.amount, 0);
+
+      final outbound = read('consorsbank_uebertrag_ausgang01.txt');
+      expect(outbound.securities.single.wkn, 'A110V7');
+      expect(
+        outbound.securities.single.name,
+        'Weibo Corp. R.Sh.Cl.A(sp.ADRs)/1 DL-,00025',
+      );
+      final sent = outbound.portfolios.single.transactions.single;
+      expect(sent.type, PortfolioTransactionType.deliveryOutbound);
+      expect(sent.date, DateTime.utc(2023, 12, 22));
+      expect(sent.shares, 300 * shareFactor);
+      expect(sent.amount, 0);
+
+      final fee = read('onvista_registrierungsgebuehr01.txt');
+      expect(fee.securities.single.isin, 'DE000A1ML7J1');
+      expect(fee.securities.single.name, 'Vonovia SE Namens-Aktien o.N.');
+      final charge = fee.accounts.single.transactions.single;
+      expect(charge.type, AccountTransactionType.fees);
+      expect(charge.date, DateTime.utc(2017, 7, 24));
+      expect(charge.amount, 89);
+      expect(charge.shares, 6 * shareFactor);
+    },
+  );
+
+  test(
     'performance snapshot categories match Portfolio Performance for 2 to 14 Jan 2015',
     () {
       final client = _import('client_performance_snapshot.xml').client;
