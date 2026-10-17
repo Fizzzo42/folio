@@ -1680,6 +1680,7 @@ date,USD,CHF
       expect(statement.currencyGains, 1768);
       expect(statement.capitalGains, 2135);
       expect(statement.realizedCapitalGains, 469);
+      expect(statement.categoryResidual, 1);
     },
   );
 

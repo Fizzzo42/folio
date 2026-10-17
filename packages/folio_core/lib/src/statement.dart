@@ -30,6 +30,23 @@ class PerformanceStatement {
   final int taxes;
   final int transfers;
   final int currencyGains;
+
+  /// Cents by which [finalValue] differs from the other categories.
+  ///
+  /// The 2–14 January 2015 fixture sums to 285,431 and the final value is
+  /// 285,432. Portfolio Performance publishes that split. Its absolute delta
+  /// ignores the opening value, transfers, and the final value, so the
+  /// categories are not an identity. The published figures stay as printed.
+  int get categoryResidual =>
+      finalValue -
+      (initialValue +
+          capitalGains +
+          realizedCapitalGains +
+          earnings -
+          fees -
+          taxes +
+          currencyGains +
+          transfers);
 }
 
 bool _inPeriod(DateTime date, DateTime start, DateTime end) {
