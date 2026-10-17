@@ -19,8 +19,9 @@ class StatementImportException implements Exception {
 /// The text is the kind PDFBox writes out: one line per visual row. A PDF
 /// is accepted by [importBrokerPdf], which pulls those strings out of the
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
-/// DKB, Consorsbank, and flatex each have a reader. Scanned pages with no
-/// text are left unread.
+/// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
+/// Baader Bank, DAB, and GENO Broker each have a reader. A statement can
+/// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
   try {
@@ -32,7 +33,15 @@ String decodeStatementText(List<int> bytes) {
 
 void importBrokerStatement(Client client, String text) {
   final body = text.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
-  _book(client, _parseStatement(body));
+  final bookings = _parseStatement(body);
+  if (bookings.isEmpty) {
+    throw StatementImportException(
+      'This statement is not a purchase, sale, or dividend Folio can read.',
+    );
+  }
+  for (final booking in bookings) {
+    _book(client, booking);
+  }
 }
 
 void _book(Client client, _Booking booking) {
@@ -57,12 +66,18 @@ void _book(Client client, _Booking booking) {
     return;
   }
   final isin = booking.isin;
-  final existing = isin == null
-      ? null
-      : client.securities.cast<Security?>().firstWhere(
-          (security) => security!.isin == isin,
-          orElse: () => null,
-        );
+  final wkn = booking.wkn;
+  Security? existing;
+  for (final security in client.securities) {
+    if (isin != null && security.isin == isin) {
+      existing = security;
+      break;
+    }
+    if (isin == null && wkn != null && security.wkn == wkn) {
+      existing = security;
+      break;
+    }
+  }
   final security =
       existing ??
       addSecurity(
@@ -148,19 +163,31 @@ class _Booking {
   String get securityCurrencyOrSettlement => securityCurrency ?? currency;
 }
 
-_Booking _parseStatement(String text) {
-  if (text.contains('TRADE REPUBLIC')) return _tradeRepublic(text);
-  if (text.contains('Scalable Capital')) return _scalable(text);
-  if (text.contains('ING-DiBa') || text.contains('ING DiBa')) return _ing(text);
-  if (text.contains('Consorsbank')) return _consors(text);
-  if (text.contains('flatex')) return _flatex(text);
+List<_Booking> _parseStatement(String text) {
+  if (text.contains('TRADE REPUBLIC')) return [_tradeRepublic(text)];
+  if (text.contains('Baader Bank')) return [_baader(text)];
+  if (text.contains('Scalable Capital')) return [_scalable(text)];
+  if (text.contains('ING-DiBa') || text.contains('ING DiBa'))
+    return [_ing(text)];
+  if (text.contains('Consorsbank')) return [_consors(text)];
+  if (text.contains('flatex')) return [_flatex(text)];
+  if (_isCommerzbank(text)) return _commerzbank(text);
+  if (text.contains('Deutsche Bank')) return [_deutscheBank(text)];
+  if (text.contains('Postbank') || text.contains('GENO Broker')) {
+    return _depotAbrechnung(text);
+  }
+  if (text.contains('onvista bank') ||
+      text.contains('DAB Bank') ||
+      text.contains('Gattungsbezeichnung ISIN')) {
+    return _gattung(text);
+  }
   if (text.contains('Wertpapier Abrechnung') ||
       text.contains('Zinsgutschrift') ||
       text.startsWith('10919 Berlin') ||
       text.contains('\n10919 Berlin')) {
-    return _dkb(text);
+    return [_dkb(text)];
   }
-  return _comdirect(text);
+  return [_comdirect(text)];
 }
 
 _Booking _tradeRepublic(String text) {
@@ -658,6 +685,631 @@ _Booking _flatexDividend(String text) {
   );
 }
 
+bool _isCommerzbank(String text) =>
+    text.replaceAll(RegExp(r'\s+'), '').contains('COMMERZBANK');
+
+/// Puts a space back before an uppercase letter that follows a lowercase one.
+String _breakSpacedWords(String token) {
+  final out = StringBuffer();
+  for (var i = 0; i < token.length; i++) {
+    final char = token[i];
+    final previous = i == 0 ? '' : token[i - 1];
+    if (i > 0 && _isUpper(char) && _isLower(previous) && previous != 'ß') {
+      out.write(' ');
+    }
+    out.write(char);
+  }
+  return out.toString();
+}
+
+bool _isUpper(String char) {
+  final upper = char.toUpperCase();
+  final lower = char.toLowerCase();
+  return upper != lower && char == upper;
+}
+
+bool _isLower(String char) {
+  final upper = char.toUpperCase();
+  final lower = char.toLowerCase();
+  return upper != lower && char == lower;
+}
+
+/// Joins runs of three or more single-character tokens. Commerzbank PDFBox
+/// dumps letter-space most of the settlement.
+String _collapseLetterSpacing(String text) {
+  return text
+      .split('\n')
+      .map((line) {
+        final tokens = line
+            .split(RegExp(r'\s+'))
+            .where((token) => token.isNotEmpty)
+            .toList();
+        if (tokens.length < 4) return line.trim();
+        final out = StringBuffer();
+        final run = StringBuffer();
+        void flush() {
+          if (run.isEmpty) return;
+          if (out.isNotEmpty) out.write(' ');
+          out.write(_breakSpacedWords(run.toString()));
+          run.clear();
+        }
+
+        for (final token in tokens) {
+          if (token.length == 1) {
+            run.write(token);
+            continue;
+          }
+          if (run.length >= 3) {
+            flush();
+          } else if (run.isNotEmpty) {
+            if (out.isNotEmpty) out.write(' ');
+            out.write(run.toString().split('').join(' '));
+            run.clear();
+          }
+          if (out.isNotEmpty) out.write(' ');
+          out.write(token);
+        }
+        if (run.length >= 3) {
+          flush();
+        } else if (run.isNotEmpty) {
+          if (out.isNotEmpty) out.write(' ');
+          out.write(run.toString().split('').join(' '));
+        }
+        return out.toString().trim();
+      })
+      .join('\n');
+}
+
+List<_Booking> _commerzbank(String text) {
+  final body = _collapseLetterSpacing(text);
+  if (body.contains('Ertragsgutschrift') ||
+      body.contains('Gutschrift fälliger')) {
+    return [_commerzbankDividend(body)];
+  }
+  final sell = body.contains('Wertpapierverkauf');
+  final shares = RegExp(r'St\.\s*([\d.,]+)').firstMatch(body);
+  final amount = RegExp(
+    r'EUR\s+\d{2}\.\d{2}\.\d{4}\s+EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(body);
+  final when = RegExp(
+    r'Geschäftstag:?\s*(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(body);
+  if (shares == null || amount == null || when == null) {
+    throw StatementImportException(
+      'This Commerzbank statement is missing the trade, the shares, or the total.',
+    );
+  }
+  final named = _labeledName(body, 'Wertpapierkennnummer');
+  return [
+    _Booking(
+      kind: sell ? _StatementKind.sell : _StatementKind.buy,
+      date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+      name: named.$1,
+      wkn: named.$2,
+      isin: named.$3 ?? _isin(body),
+      shares: _scaled(shares.group(1)!, shareScale),
+      amount: _money(amount.group(1)!).abs(),
+      currency: 'EUR',
+      fees: _sumPrefixed(body, const ['Provision']),
+      tax: _sumPrefixed(body, const [
+        'Kapitalertragsteuer',
+        'Solidaritätszuschlag',
+        'Kirchensteuer',
+      ]),
+    ),
+  ];
+}
+
+_Booking _commerzbankDividend(String body) {
+  final shares = RegExp(r'STK\s*([\d.,]+)').firstMatch(body);
+  final amount = RegExp(
+    r'EUR\s+\d{2}\.\d{2}\.\d{4}\s+EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(body);
+  final when =
+      RegExp(r'zahlbar ab\s*(\d{2})\.(\d{2})\.(\d{4})').firstMatch(body) ??
+      RegExp(r'(\d{2})\.(\d{2})\.(\d{4})').firstMatch(body);
+  final gross = RegExp(r'Bruttobetrag:\s*([A-Z]{3})').firstMatch(body);
+  if (shares == null || amount == null || when == null) {
+    throw StatementImportException(
+      'This Commerzbank statement is missing the distribution or the total.',
+    );
+  }
+  final named = _commerzbankDividendName(body);
+  return _Booking(
+    kind: _StatementKind.dividend,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: named.$1,
+    wkn: named.$2,
+    isin: named.$3 ?? _isin(body),
+    securityCurrency: gross?.group(1),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(amount.group(1)!).abs(),
+    currency: 'EUR',
+  );
+}
+
+(String, String?, String?) _commerzbankDividendName(String body) {
+  final lines = body.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    if (!lines[i].contains('WKN/ISIN')) continue;
+    String? title;
+    String? tail;
+    for (var j = i + 1; j < lines.length; j++) {
+      final line = lines[j].trim();
+      if (line.isEmpty) continue;
+      final stk = RegExp(
+        r'^STK\s*[\d.,]+\s+(.+?)(?:\s+[A-Z]{2}[A-Z0-9]{9}\d)?\s*$',
+      ).firstMatch(line);
+      if (stk != null) {
+        tail = stk.group(1)!.trim();
+        break;
+      }
+      title ??= line;
+    }
+    var name = [title, tail].whereType<String>().join(' ');
+    String? wkn;
+    final wknMatch = RegExp(r'\b([A-Z0-9]{6})\b').allMatches(name).lastOrNull;
+    if (wknMatch != null) {
+      wkn = wknMatch.group(1);
+      name = name.replaceRange(wknMatch.start, wknMatch.end, '');
+    }
+    name = name
+        .replaceFirst(RegExp(r'^per\d{2}\.\d{2}\.\d{4}\s*'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    return (name, wkn, _isin(body));
+  }
+  return ('Commerzbank security', null, _isin(body));
+}
+
+/// Name, WKN, and ISIN from the lines under a designation heading.
+(String, String?, String?) _labeledName(String body, String heading) {
+  final lines = body.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    if (!lines[i].contains(heading)) continue;
+    final parts = <String>[];
+    for (var j = i + 1; j < lines.length && parts.length < 3; j++) {
+      final line = lines[j].trim();
+      if (line.isEmpty) continue;
+      if (line.startsWith('Nennwert') ||
+          line.startsWith('STK') ||
+          line.startsWith('St.') ||
+          line.startsWith('Emissionsland')) {
+        break;
+      }
+      parts.add(line);
+    }
+    if (parts.isEmpty) break;
+    var name = parts.join(' ');
+    String? wkn;
+    String? isin;
+    final isinMatch = RegExp(r'\b([A-Z]{2}[A-Z0-9]{9}\d)\b').firstMatch(name);
+    if (isinMatch != null) {
+      isin = isinMatch.group(1);
+      name = name.replaceAll(isin!, '');
+    }
+    final wknMatch = RegExp(r'\b([A-Z0-9]{6})\b').allMatches(name).lastOrNull;
+    if (wknMatch != null) {
+      wkn = wknMatch.group(1);
+      name = name.replaceRange(wknMatch.start, wknMatch.end, '');
+    }
+    name = name.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return (name.isEmpty ? (isin ?? 'Commerzbank security') : name, wkn, isin);
+  }
+  return ('Commerzbank security', null, _isin(body));
+}
+
+_Booking _deutscheBank(String text) {
+  if (text.contains('Dividendengutschrift')) return _deutscheDividend(text);
+  final sell = text.contains('Verkauf von Wertpapieren');
+  final header = RegExp(
+    r'Wertpapierbezeichnung Seite\n(?:\d+\s+){2}\d+\s+(.+)',
+  ).firstMatch(text);
+  final wkn = RegExp(r'WKN\s+([A-Z0-9]{6})').firstMatch(text);
+  final shares = RegExp(r'Nominal\s+ST\s+([\d.,]+)').firstMatch(text);
+  final when = RegExp(
+    r'Schlusstag[^\n]*?(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final amount = RegExp(
+    r'Buchung auf Kontonummer[^\n]*EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(text);
+  if (header == null || shares == null || when == null || amount == null) {
+    throw StatementImportException(
+      'This Deutsche Bank statement is missing the trade, the shares, or the total.',
+    );
+  }
+  return _Booking(
+    kind: sell ? _StatementKind.sell : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: header.group(1)!.trim(),
+    isin: _isin(text),
+    wkn: wkn?.group(1),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(amount.group(1)!).abs(),
+    currency: 'EUR',
+    fees: _sumPrefixed(text, const [
+      'Provision',
+      'Weitere Provision',
+      'XETRA-Kosten',
+    ]),
+    tax: _sumPrefixed(text, const [
+      'Kapitalertragsteuer',
+      'Solidaritätszuschlag',
+      'Kirchensteuer',
+    ]),
+  );
+}
+
+_Booking _deutscheDividend(String text) {
+  final ids = RegExp(
+    r'([\d.,]+)\s+([A-Z0-9]{6})\s+([A-Z]{2}[A-Z0-9]{9}\d)\n(.+)',
+  ).firstMatch(text);
+  final when = RegExp(
+    r'(?:Gutschrift mit Wert|Zahlbar)\s+(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final ex = RegExp(r'Ex-Tag\s+(\d{2})\.(\d{2})\.(\d{4})').firstMatch(text);
+  final amount = RegExp(
+    r'Gutschrift mit Wert\s+\d{2}\.\d{2}\.\d{4}\s+([\d.]+,\d{2})\s+EUR',
+  ).firstMatch(text);
+  final currency = RegExp(
+    r'(?:Dividende|Ausschüttung) pro Stück\s+[\d.,]+\s+([A-Z]{3})',
+  ).firstMatch(text);
+  if (ids == null || when == null || amount == null) {
+    throw StatementImportException(
+      'This Deutsche Bank statement is missing the distribution or the total.',
+    );
+  }
+  return _Booking(
+    kind: _StatementKind.dividend,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    exDate: ex == null ? null : _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!),
+    name: ids.group(4)!.trim(),
+    wkn: ids.group(2),
+    isin: ids.group(3),
+    securityCurrency: currency?.group(1),
+    shares: _scaled(ids.group(1)!, shareScale),
+    amount: _money(amount.group(1)!).abs(),
+    currency: 'EUR',
+    tax: _sumPrefixed(text, const [
+      'Kapitalertragsteuer',
+      'Solidaritätszuschlag',
+      'Anrechenbare ausländische Quellensteuer',
+    ]),
+  );
+}
+
+List<_Booking> _depotAbrechnung(String text) {
+  final starts = <int>[];
+  for (final match in RegExp(r'^.*$', multiLine: true).allMatches(text)) {
+    final line = match.group(0)!.trim();
+    if (line.startsWith('Wertpapier Abrechnung') ||
+        line == 'Dividendengutschrift') {
+      starts.add(match.start);
+    }
+  }
+  final bookings = <_Booking>[];
+  for (var i = 0; i < starts.length; i++) {
+    final end = i + 1 < starts.length ? starts[i + 1] : text.length;
+    final block = text.substring(starts[i], end);
+    if (!block.contains('Stück')) continue;
+    bookings.add(_depotBlock(block));
+  }
+  if (bookings.isEmpty) {
+    throw StatementImportException(
+      'This depot statement has no trade or dividend Folio can read.',
+    );
+  }
+  return bookings;
+}
+
+_Booking _depotBlock(String block) {
+  final kind = block.contains('Verkauf')
+      ? _StatementKind.sell
+      : block.contains('Kauf')
+      ? _StatementKind.buy
+      : _StatementKind.dividend;
+  final share = RegExp(
+    r'^Stück\s+([\d.,]+)\s+(.+)$',
+    multiLine: true,
+  ).firstMatch(block);
+  final amount = RegExp(
+    r'Ausmachender Betrag\s+([\d.]+,\d{2})',
+  ).firstMatch(block);
+  final when = kind == _StatementKind.dividend
+      ? RegExp(r'Zahlbarkeitstag\s+(\d{2})\.(\d{2})\.(\d{4})').firstMatch(block)
+      : RegExp(
+          r'Schlusstag/-Zeit\s+(\d{2})\.(\d{2})\.(\d{4})',
+        ).firstMatch(block);
+  if (share == null || amount == null || when == null) {
+    throw StatementImportException(
+      'This depot statement is missing the position, the shares, or the total.',
+    );
+  }
+  final lines = block.split('\n');
+  final shareAt = lines.indexWhere(
+    (line) => line.trimLeft().startsWith('Stück '),
+  );
+  var rest = share.group(2)!.trim();
+  String? isin;
+  String? wkn;
+  final inline = RegExp(
+    r'([A-Z]{2}[A-Z0-9]{9}\d)\s+\(([A-Z0-9]{6})\)\s*$',
+  ).firstMatch(rest);
+  if (inline != null) {
+    isin = inline.group(1);
+    wkn = inline.group(2);
+    rest = rest.substring(0, inline.start).trim();
+  }
+  final name = <String>[rest];
+  for (var i = shareAt + 1; i < lines.length; i++) {
+    final line = lines[i].trim();
+    if (line.isEmpty) continue;
+    final alone = RegExp(
+      r'^([A-Z]{2}[A-Z0-9]{9}\d)\s+\(([A-Z0-9]{6})\)$',
+    ).firstMatch(line);
+    if (alone != null) {
+      isin = alone.group(1);
+      wkn = alone.group(2);
+      break;
+    }
+    if (_stopsName(line)) break;
+    name.add(line);
+  }
+  final ex = RegExp(r'Ex-Tag\s+(\d{2})\.(\d{2})\.(\d{4})').firstMatch(block);
+  final quoted = RegExp(
+    r'(?:Dividende|Ausschüttung|Ertrag) pro (?:Stück|St\.)\s+[\d.,]+\s+([A-Z]{3})',
+  ).firstMatch(block);
+  return _Booking(
+    kind: kind,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    exDate: kind == _StatementKind.dividend && ex != null
+        ? _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!)
+        : null,
+    name: name.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
+    isin: isin,
+    wkn: wkn,
+    securityCurrency: quoted?.group(1),
+    shares: _scaled(share.group(1)!, shareScale),
+    amount: _money(amount.group(1)!).abs(),
+    currency: 'EUR',
+    fees: _sumPrefixed(block, const [
+      'Provision',
+      'Abwicklungskosten',
+      'Transaktionsentgelt',
+      'Übertragungs-/Liefergebühr',
+      'Handelsentgelt',
+    ]),
+    tax: _sumPrefixed(block, const [
+      'Kapitalertragsteuer',
+      'Solidaritätszuschlag',
+      'Kirchensteuer',
+      'Quellensteuer',
+      'Einbehaltene Quellensteuer',
+      'Verrechnete anrechenbare',
+    ]),
+  );
+}
+
+bool _stopsName(String line) {
+  const heads = [
+    'Handels-',
+    'Zahlbarkeitstag',
+    'Bestandsstichtag',
+    'Ex-Tag',
+    'Geschäftsjahr',
+    'Dividende pro',
+    'Market-Order',
+    'Limit',
+    'Schlusstag',
+    'Girosammel',
+    'Wertpapier',
+    'Kurswert',
+    'Ausführungskurs',
+  ];
+  return heads.any(line.startsWith);
+}
+
+List<_Booking> _gattung(String text) {
+  final anchors = RegExp(
+    'Gattungsbezeichnung ISIN',
+  ).allMatches(text).map((match) => match.start).toList();
+  if (anchors.isEmpty) {
+    throw StatementImportException(
+      'This statement is missing the security designation.',
+    );
+  }
+  final bookings = <_Booking>[];
+  for (var i = 0; i < anchors.length; i++) {
+    final start = anchors[i];
+    final end = i + 1 < anchors.length ? anchors[i + 1] : text.length;
+    final before = text.substring(start > 500 ? start - 500 : 0, start);
+    final block = text.substring(start, end);
+    final kind = before.contains('verkauft')
+        ? _StatementKind.sell
+        : before.contains('gekauft')
+        ? _StatementKind.buy
+        : _StatementKind.dividend;
+    bookings.add(_gattungBlock(block, kind));
+  }
+  return bookings;
+}
+
+_Booking _gattungBlock(String block, _StatementKind kind) {
+  final lines = block.split('\n');
+  String? nameLine;
+  for (final line in lines.skip(1)) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty || trimmed.startsWith('Nominal')) continue;
+    nameLine = trimmed;
+    break;
+  }
+  if (nameLine == null) {
+    throw StatementImportException(
+      'This statement is missing the security name.',
+    );
+  }
+  final isin = RegExp(r'\b([A-Z]{2}[A-Z0-9]{9}\d)\b').firstMatch(nameLine);
+  final name =
+      (isin == null ? nameLine : nameLine.replaceAll(isin.group(1)!, ''))
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+  final shares = RegExp(r'STK\s+([\d.,]+)').firstMatch(block);
+  final amount = RegExp(
+    r'Betrag zu Ihren [^\n]*\n[^\n]*?EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(block);
+  final tradeDay = RegExp(
+    r'Handelstag\s+(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(block);
+  final payDay = RegExp(
+    r'STK\s+[\d.,]+\s+(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(block);
+  if (shares == null ||
+      amount == null ||
+      (tradeDay == null && payDay == null)) {
+    throw StatementImportException(
+      'This statement is missing the shares, the date, or the total.',
+    );
+  }
+  final currency = RegExp(r'STK\s+[\d.,]+\s+([A-Z]{3})').firstMatch(block);
+  final taxScope = block.split('Hinweise zur steuerlichen').first;
+  final date = tradeDay != null
+      ? _dmy(tradeDay.group(1)!, tradeDay.group(2)!, tradeDay.group(3)!)
+      : _dmy(payDay!.group(4)!, payDay.group(5)!, payDay.group(6)!);
+  return _Booking(
+    kind: kind,
+    date: date,
+    exDate: kind == _StatementKind.dividend && payDay != null
+        ? _dmy(payDay.group(1)!, payDay.group(2)!, payDay.group(3)!)
+        : null,
+    name: name,
+    isin: isin?.group(1),
+    securityCurrency: currency?.group(1),
+    shares: _scaled(shares.group(1)!, shareScale),
+    amount: _money(amount.group(1)!).abs(),
+    currency: 'EUR',
+    fees: _sumContaining(taxScope, const [
+      'Orderprovision',
+      'Provision',
+      'Handelsplatzgebühr',
+    ]),
+    tax: _sumContaining(taxScope, const [
+      'Kapitalertragsteuer',
+      'Solidaritätszuschlag',
+      'Kirchensteuer',
+    ]),
+  );
+}
+
+_Booking _baader(String text) {
+  final head = text.split('Fortsetzung').first;
+  final dividend =
+      head.contains('Dividende') ||
+      head.contains('Ausschüttung') ||
+      head.contains('Ertrag');
+  final sell = !dividend && head.contains('Verkauf');
+  final isin = RegExp(r'ISIN:\s*([A-Z0-9]{12})').firstMatch(head);
+  final wkn = RegExp(r'WKN:\s*([A-Z0-9]{6})').firstMatch(head);
+  final nominal = RegExp(r'STK\s+([\d.,]+)\s+(.+?)\s+EUR\b').firstMatch(head);
+  final trade = RegExp(
+    r'Handelsdatum[^\n]*\n\s*(\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(head);
+  final pay = RegExp(r'Zahltag:\s*(\d{2})\.(\d{2})\.(\d{4})').firstMatch(head);
+  final ex = RegExp(r'Ex-Tag:\s*(\d{2})\.(\d{2})\.(\d{4})').firstMatch(head);
+  final amount = RegExp(
+    r'Zu (?:Lasten|Gunsten)[^\n]*EUR\s+([\d.]+,\d{2})',
+  ).firstMatch(head);
+  final when = trade ?? pay;
+  if (nominal == null || amount == null || when == null || isin == null) {
+    throw StatementImportException(
+      'This Baader Bank statement is missing the position, the shares, or the total.',
+    );
+  }
+  final lines = head.split('\n');
+  final at = lines.indexWhere((line) => line.contains('STK '));
+  final name = <String>[nominal.group(2)!.trim()];
+  if (at >= 0) {
+    for (var i = at + 1; i < lines.length; i++) {
+      final line = lines[i].trim();
+      if (line.isEmpty) continue;
+      if (_stopsName(line) ||
+          line.startsWith('Auftrag') ||
+          line.startsWith('Art ') ||
+          line.startsWith('Brutto') ||
+          line.startsWith('Zahlungszeitraum')) {
+        break;
+      }
+      name.add(line);
+      break;
+    }
+  }
+  return _Booking(
+    kind: dividend
+        ? _StatementKind.dividend
+        : sell
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    exDate: dividend && ex != null
+        ? _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!)
+        : null,
+    name: name.join(' ').replaceAll(RegExp(r'\s+'), ' ').trim(),
+    isin: isin.group(1),
+    wkn: wkn?.group(1),
+    shares: _scaled(nominal.group(1)!, shareScale),
+    amount: _money(amount.group(1)!).abs(),
+    currency: 'EUR',
+    fees: dividend ? 0 : _sumPrefixed(head, const ['Provision']),
+    tax: _sumPrefixed(head, const [
+      'Kapitalertragsteuer',
+      'Kirchensteuer',
+      'Solidaritätszuschlag',
+      'Quellensteuer',
+    ]),
+  );
+}
+
+int _sumContaining(String text, List<String> labels) {
+  var total = 0;
+  for (final raw in text.split('\n')) {
+    final line = raw.trim();
+    if (line.contains('pflichtige') ||
+        line.startsWith('Berechnungsgrundlage') ||
+        line.startsWith('Bemessungsgrundlage') ||
+        line.startsWith('im laufenden Jahr')) {
+      continue;
+    }
+    if (!labels.any(line.contains)) continue;
+    total += _lastMoney(line);
+  }
+  return total;
+}
+
+int _sumPrefixed(String text, List<String> prefixes) {
+  final lines = text.split('\n').map((line) => line.trim()).toList();
+  var total = 0;
+  for (var i = 0; i < lines.length; i++) {
+    final line = lines[i];
+    if (line.contains('pflichtige') ||
+        line.startsWith('Berechnungsgrundlage') ||
+        line.startsWith('Bemessungsgrundlage')) {
+      continue;
+    }
+    if (!prefixes.any(line.startsWith)) continue;
+    if (RegExp(r'[\d.]+,\d{2}(?!\d)').hasMatch(line)) {
+      total += _lastMoney(line);
+    } else if (i + 1 < lines.length) {
+      total += _lastMoney(lines[i + 1]);
+    }
+  }
+  return total;
+}
+
+int _lastMoney(String line) {
+  final matches = RegExp(r'([\d.]+,\d{2})(?!\d)').allMatches(line).toList();
+  if (matches.isEmpty) return 0;
+  return _money(matches.last.group(1)!).abs();
+}
+
 _Booking _comdirect(String text) {
   final kind = _kind(text);
   final settlement = _settlement(text, kind);
@@ -915,7 +1567,9 @@ int _money(String raw) {
 
 int _scaled(String raw, int scale) {
   var text = raw.trim().replaceAll(' ', '');
-  if (text.contains(',') && text.contains('.')) {
+  if (RegExp(r'^\d{1,3}(\.\d{3})+$').hasMatch(text)) {
+    text = text.replaceAll('.', '');
+  } else if (text.contains(',') && text.contains('.')) {
     text = text.replaceAll('.', '').replaceAll(',', '.');
   } else if (text.contains(',')) {
     text = text.replaceAll(',', '.');

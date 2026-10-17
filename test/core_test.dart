@@ -1396,6 +1396,355 @@ date,USD,CHF
       expect(again.client.baseCurrency, 'EUR');
     }
   });
+
+  test('more broker statements match the Portfolio Performance fixtures', () {
+    Client load(String file) {
+      final client = Client(baseCurrency: 'EUR');
+      importBrokerStatement(
+        client,
+        _fixtureText('assets/samples/statements/$file'),
+      );
+      return client;
+    }
+
+    void expectTrade(
+      String file, {
+      required int index,
+      required PortfolioTransactionType type,
+      required String name,
+      required int shares,
+      required int amount,
+      required DateTime date,
+      required int fees,
+      required int taxes,
+      String? isin,
+      String? wkn,
+      int securityIndex = 0,
+    }) {
+      final client = load(file);
+      final security = client.securities[securityIndex];
+      final trade = client.portfolios.single.transactions[index];
+      expect(security.isin, isin, reason: file);
+      expect(security.wkn, wkn, reason: file);
+      expect(security.name, name, reason: file);
+      expect(trade.type, type, reason: file);
+      expect(trade.shares, shares, reason: file);
+      expect(trade.amount, amount, reason: file);
+      expect(trade.date, date, reason: file);
+      expect(trade.unitSum(UnitType.fee), fees, reason: file);
+      expect(trade.unitSum(UnitType.tax), taxes, reason: file);
+    }
+
+    void expectDividend(
+      String file, {
+      required String name,
+      required int shares,
+      required int amount,
+      required int taxes,
+      required DateTime date,
+      String? isin,
+      String? wkn,
+      String currency = 'EUR',
+      DateTime? exDate,
+    }) {
+      final client = load(file);
+      final security = client.securities.single;
+      final credit = client.accounts.single.transactions.single;
+      expect(security.isin, isin, reason: file);
+      expect(security.wkn, wkn, reason: file);
+      expect(security.name, name, reason: file);
+      expect(security.currency, currency, reason: file);
+      expect(credit.type, AccountTransactionType.dividends, reason: file);
+      expect(credit.shares, shares, reason: file);
+      expect(credit.amount, amount, reason: file);
+      expect(credit.date, date, reason: file);
+      expect(credit.exDate, exDate, reason: file);
+      expect(credit.unitSum(UnitType.tax), taxes, reason: file);
+      expect(accountBalance(client.accounts.single), amount, reason: file);
+    }
+
+    expectTrade(
+      'commerzbank_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: null,
+      wkn: 'A0RPWH',
+      name: 'i Shs III-Core MSCI World U.ETF Registered Shs USD (Acc)o.N.',
+      shares: parseScaled('0.572', shareScale),
+      amount: 2496,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2017, 4, 18),
+    );
+    expectTrade(
+      'commerzbank_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: null,
+      wkn: 'A0M16S',
+      name: 'Vermögens Management Balance Inhaber-Anteile A(EUR)o.N.',
+      shares: parseScaled('10.195', shareScale),
+      amount: 143913,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2021, 2, 17),
+    );
+    expectDividend(
+      'commerzbank_dividende01.txt',
+      isin: 'DE000A0J2060',
+      wkn: 'A0J206',
+      name: 'iShs-MSCI N . America UCITS ETF Bearer Shares (Dt.Zert.)o.N.',
+      currency: 'USD',
+      shares: 123 * shareFactor,
+      amount: 12345,
+      taxes: 0,
+      date: DateTime.utc(2015, 6, 18),
+    );
+    expectTrade(
+      'deutschebank_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'DE000BASF111',
+      wkn: 'BASF11',
+      name: 'BASF SE',
+      shares: 19 * shareFactor,
+      amount: 67550,
+      fees: 790 + 200 + 60,
+      taxes: 0,
+      date: DateTime.utc(2015, 4, 2),
+    );
+    expectTrade(
+      'deutschebank_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'DE000BASF111',
+      wkn: 'BASF11',
+      name: 'BASF SE',
+      shares: 61 * shareFactor,
+      amount: 207471,
+      fees: 790 + 200 + 60,
+      taxes: 12294 + 676 + 123,
+      date: DateTime.utc(2015, 4, 2),
+    );
+    expectDividend(
+      'deutschebank_dividende01.txt',
+      isin: 'US17275R1023',
+      wkn: '878841',
+      name: 'CISCO SYSTEMS INC.REGISTERED SHARES DL-,001',
+      currency: 'USD',
+      shares: 380 * shareFactor,
+      amount: 6488,
+      taxes: 871 + 47 + 1307,
+      date: DateTime.utc(2014, 12, 15),
+      exDate: DateTime.utc(2014, 12, 4),
+    );
+    expectTrade(
+      'postbank_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'IE00BJ0KDQ92',
+      wkn: 'A1XB5U',
+      name: 'XTR.(IE) - MSCI WORLD REGISTERED SHARES 1C O.N.',
+      shares: 158 * shareFactor,
+      amount: 997818,
+      fees: 3995 + 4 + 1182 + 65,
+      taxes: 0,
+      date: DateTime.utc(2020, 2, 4),
+    );
+    expectTrade(
+      'postbank_kauf01.txt',
+      index: 1,
+      securityIndex: 1,
+      type: PortfolioTransactionType.buy,
+      isin: 'LU0635178014',
+      wkn: 'ETF127',
+      name: 'COMSTA.-MSCI EM.MKTS.TRN U.ETF INHABER-ANTEILE I O.N.',
+      shares: 140 * shareFactor,
+      amount: 606219,
+      fees: 3995 + 4 + 715 + 65,
+      taxes: 0,
+      date: DateTime.utc(2020, 2, 4),
+    );
+    expectTrade(
+      'postbank_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'IE00BF2B0K52',
+      wkn: 'A2DTF1',
+      name: 'FRAN.LIBERTYQ EM.MAR.EQ.UC.ETF REGISTERED SHARES USD ACC.O.N.',
+      shares: 137 * shareFactor,
+      amount: 314158,
+      fees: 2995 + 2,
+      taxes: 0,
+      date: DateTime.utc(2021, 3, 11),
+    );
+    expectDividend(
+      'postbank_dividende01.txt',
+      isin: 'US4781601046',
+      wkn: '853260',
+      name: 'JOHNSON & JOHNSON SHARES REGISTERED SHARES DL 1',
+      currency: 'USD',
+      shares: 12 * shareFactor,
+      amount: 864,
+      taxes: 153,
+      date: DateTime.utc(2021, 3, 9),
+      exDate: DateTime.utc(2021, 2, 22),
+    );
+    expectTrade(
+      'onvista_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'DE0008490962',
+      name: 'DWS Deutschland Inhaber-Anteile LC',
+      shares: parseScaled('0.7445', shareScale),
+      amount: 15001,
+      fees: 100,
+      taxes: 0,
+      date: DateTime.utc(2019, 8, 15),
+    );
+    expectTrade(
+      'onvista_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'DE000A0Z23Q5',
+      name: 'adesso AG Inhaber-Aktien o.N.',
+      shares: 20 * shareFactor,
+      amount: 62349,
+      fees: 500,
+      taxes: 143 + 8,
+      date: DateTime.utc(2016, 9, 2),
+    );
+    expectTrade(
+      'onvista_verkauf01.txt',
+      index: 1,
+      type: PortfolioTransactionType.sell,
+      isin: 'DE000A0Z23Q5',
+      name: 'adesso AG Inhaber-Aktien o.N.',
+      shares: 80 * shareFactor,
+      amount: 250847,
+      fees: 150,
+      taxes: 951 + 52,
+      date: DateTime.utc(2016, 9, 2),
+    );
+    expectDividend(
+      'onvista_dividende01.txt',
+      isin: 'DE000CBK1001',
+      name: 'Commerzbank AG Inhaber-Aktien o.N.',
+      shares: 50 * shareFactor,
+      amount: 1000,
+      taxes: 0,
+      date: DateTime.utc(2016, 4, 21),
+      exDate: DateTime.utc(2016, 4, 21),
+    );
+    expectTrade(
+      'baaderbank_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'IE0032895942',
+      wkn: '911950',
+      name: 'iShs DL Corp Bond UCITS ETF Registered Shares o.N.',
+      shares: 2 * shareFactor,
+      amount: 20895,
+      fees: 21,
+      taxes: 0,
+      date: DateTime.utc(2017, 3, 20),
+    );
+    expectTrade(
+      'baaderbank_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'LU0446734526',
+      wkn: 'A0X97T',
+      name: 'UBS-ETF-UBS-ETF MSCI Pa.(ExJ.) Inhaber-Anteile A o.N.',
+      shares: 2 * shareFactor,
+      amount: 7592,
+      fees: 8,
+      taxes: 0,
+      date: DateTime.utc(2017, 5, 10),
+    );
+    expectDividend(
+      'baaderbank_dividende01.txt',
+      isin: 'FR0000130577',
+      wkn: '859386',
+      name: 'Publicis Groupe S.A.',
+      shares: 57 * shareFactor,
+      amount: 6822,
+      taxes: 1360 + 122 + 75 + 3021,
+      date: DateTime.utc(2021, 7, 6),
+      exDate: DateTime.utc(2021, 6, 15),
+    );
+    expectTrade(
+      'dab_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'LU0360863863',
+      name: 'ARERO - Der Weltfonds Inhaber-Anteile o.N.',
+      shares: parseScaled('0.9192', shareScale),
+      amount: 15000,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2015, 1, 6),
+    );
+    expectTrade(
+      'dab_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'LU0392495700',
+      name: 'ComStage-MSCI USA TRN UCIT.ETF Inhaber-Anteile I o.N.',
+      shares: 43 * shareFactor,
+      amount: 199412,
+      fees: 1009,
+      taxes: 4588 + 252 + 412,
+      date: DateTime.utc(2015, 12, 23),
+    );
+    expectDividend(
+      'dab_dividende01.txt',
+      isin: 'DE0005660104',
+      name: 'EUWAX AG Inhaber-Aktien o.N.',
+      shares: 100 * shareFactor,
+      amount: 32600,
+      taxes: 0,
+      date: DateTime.utc(2014, 7, 2),
+      exDate: DateTime.utc(2014, 7, 2),
+    );
+    expectTrade(
+      'genobroker_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'FR001400IRI9',
+      wkn: 'A3EJEH',
+      name: 'Carbios SA Anrechte Aktie',
+      shares: 30 * shareFactor,
+      amount: 96747,
+      fees: 3295 + 560 + 252,
+      taxes: 0,
+      date: DateTime.utc(2023, 6, 30),
+    );
+    expectTrade(
+      'genobroker_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'CA84678A5089',
+      wkn: 'A3EHTZ',
+      name: 'SPARTAN DELTA CORP. REGISTERED SHARES NEW O.N.',
+      shares: 2100 * shareFactor,
+      amount: 631937,
+      fees: 1203 + 10,
+      taxes: 0,
+      date: DateTime.utc(2023, 7, 25),
+    );
+    expectDividend(
+      'genobroker_dividende01.txt',
+      isin: 'DE000A0LAUP1',
+      wkn: 'A0LAUP',
+      name: 'CROPENERGIES AG INHABER-AKTIEN O.N.',
+      shares: 1000 * shareFactor,
+      amount: 44594,
+      taxes: 1587 + 14603 + 803,
+      date: DateTime.utc(2023, 7, 14),
+      exDate: DateTime.utc(2023, 7, 12),
+    );
+  });
 }
 
 ImportResult _import(String name) {
