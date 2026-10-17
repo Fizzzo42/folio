@@ -12,9 +12,25 @@ class QuoteFetch {
   final String feed;
 }
 
-/// Tries Yahoo Finance, then Stooq. Both are public and need no key.
-/// Returns null when neither source answers with a close.
-Future<QuoteFetch?> fetchQuotes(http.Client client, Security security) async {
+/// Keys for quote sources that refuse anonymous calls. Empty means that source is skipped.
+class QuoteKeys {
+  const QuoteKeys({this.finnhub = '', this.alphaVantage = ''});
+
+  final String finnhub;
+  final String alphaVantage;
+
+  bool get hasFinnhub => finnhub.trim().isNotEmpty;
+  bool get hasAlphaVantage => alphaVantage.trim().isNotEmpty;
+}
+
+/// Tries Yahoo Finance, Stooq, then CoinGecko for a known crypto ticker.
+/// Finnhub and Alpha Vantage run only when [keys] holds a token.
+/// Returns null when no source answers with a close.
+Future<QuoteFetch?> fetchQuotes(
+  http.Client client,
+  Security security, {
+  QuoteKeys keys = const QuoteKeys(),
+}) async {
   for (final symbol in yahooSymbols(security)) {
     final prices = await _yahoo(client, symbol);
     if (prices.isNotEmpty) return QuoteFetch(prices, 'YAHOO');
@@ -22,6 +38,24 @@ Future<QuoteFetch?> fetchQuotes(http.Client client, Security security) async {
   for (final symbol in stooqSymbols(security)) {
     final prices = await _stooq(client, symbol);
     if (prices.isNotEmpty) return QuoteFetch(prices, 'STOQQ');
+  }
+  final coin = coinGeckoId(security);
+  if (coin != null) {
+    final prices = await _coinGecko(client, coin, security.currency);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'COINGECKO');
+  }
+  final ticker = security.tickerSymbol?.trim();
+  if (ticker != null && ticker.isNotEmpty && keys.hasFinnhub) {
+    final prices = await _finnhub(client, ticker, keys.finnhub.trim());
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'FINNHUB');
+  }
+  if (ticker != null && ticker.isNotEmpty && keys.hasAlphaVantage) {
+    final prices = await _alphaVantage(
+      client,
+      ticker,
+      keys.alphaVantage.trim(),
+    );
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'ALPHAVANTAGE');
   }
   return null;
 }
@@ -54,6 +88,66 @@ Future<List<Price>> _yahoo(http.Client client, String symbol) async {
         .timeout(const Duration(seconds: 12));
     if (response.statusCode != 200) return const [];
     return parseYahooChart(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _coinGecko(
+  http.Client client,
+  String id,
+  String currency,
+) async {
+  final vs = currency.trim().isEmpty ? 'eur' : currency.toLowerCase();
+  try {
+    final uri = Uri.parse(
+      'https://api.coingecko.com/api/v3/coins/${Uri.encodeComponent(id)}/market_chart?vs_currency=${Uri.encodeComponent(vs)}&days=max',
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) return const [];
+    return parseCoinGeckoChart(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _finnhub(
+  http.Client client,
+  String symbol,
+  String token,
+) async {
+  try {
+    final now = DateTime.now().toUtc().millisecondsSinceEpoch ~/ 1000;
+    final from = now - 10 * 365 * 24 * 60 * 60;
+    final uri = Uri.parse(
+      'https://finnhub.io/api/v1/stock/candle?symbol=${Uri.encodeComponent(symbol)}&resolution=D&from=$from&to=$now&token=${Uri.encodeComponent(token)}',
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 12));
+    if (response.statusCode != 200) return const [];
+    return parseFinnhubCandles(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _alphaVantage(
+  http.Client client,
+  String symbol,
+  String token,
+) async {
+  try {
+    final uri = Uri.parse(
+      'https://www.alphavantage.co/query?function=TIME_SERIES_DAILY&symbol=${Uri.encodeComponent(symbol)}&outputsize=full&apikey=${Uri.encodeComponent(token)}',
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseAlphaVantageDaily(response.body);
   } catch (_) {
     return const [];
   }

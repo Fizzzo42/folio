@@ -601,6 +601,26 @@ void main() {
       'Date,Open,High,Low,Close,Volume\n2024-01-02,1,2,1,46.425,10\n',
     );
     expect(stooq.single.value, parseScaled('46.425', quoteScale));
+    final finnhub = parseFinnhubCandles('{"s":"ok","c":[46.425],"t":[$stamp]}');
+    expect(finnhub.single.value, parseScaled('46.425', quoteScale));
+    final alpha = parseAlphaVantageDaily(
+      '{"Time Series (Daily)":{"2024-01-02":{"4. close":"46.425"}}}',
+    );
+    expect(alpha.single.date, DateTime.utc(2024, 1, 2));
+    expect(alpha.single.value, parseScaled('46.425', quoteScale));
+    final gecko = parseCoinGeckoChart('{"prices":[[${stamp * 1000},46.425]]}');
+    expect(gecko.single.value, parseScaled('46.425', quoteScale));
+    expect(
+      coinGeckoId(
+        Security(
+          uuid: 'b',
+          name: 'Bitcoin',
+          currency: 'EUR',
+          tickerSymbol: 'BTC',
+        ),
+      ),
+      'bitcoin',
+    );
     final basf = Security(
       uuid: 's',
       name: 'BASF',

@@ -10,6 +10,7 @@ import 'package:http/http.dart' as http;
 import 'feeds.dart';
 import 'record.dart';
 import 'state.dart';
+import 'store.dart';
 import 'views.dart';
 
 class FolioShell extends ConsumerStatefulWidget {
@@ -195,6 +196,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         await _exportEncrypted();
       case 'quotes':
         await _refreshQuotes();
+      case 'quote-keys':
+        await _editQuoteKeys();
       case 'rates':
         await _updateRates();
       case 'plans':
@@ -446,21 +449,78 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     }
   }
 
+  Future<void> _editQuoteKeys() async {
+    final current = await PortfolioStore().quoteKeys();
+    if (!mounted) return;
+    final finnhub = TextEditingController(text: current.finnhub);
+    final alpha = TextEditingController(text: current.alphaVantage);
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Quote source keys'),
+        content: SizedBox(
+          width: 420,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                'Yahoo, Stooq, and CoinGecko need no key. Finnhub and Alpha Vantage are used only after one is saved here. The keys stay on this device.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: finnhub,
+                decoration: const InputDecoration(labelText: 'Finnhub API key'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: alpha,
+                decoration: const InputDecoration(
+                  labelText: 'Alpha Vantage API key',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    );
+    if (saved == true) {
+      await PortfolioStore().saveQuoteKeys(
+        QuoteKeys(finnhub: finnhub.text, alphaVantage: alpha.text),
+      );
+      _toast('Saved the quote source keys on this device.');
+    }
+    finnhub.dispose();
+    alpha.dispose();
+  }
+
   Future<void> _refreshQuotes() async {
     final session = ref.read(sessionProvider).value;
     if (session == null || _busy) return;
     setState(() => _busy = true);
-    _toast('Refreshing quotes from Yahoo, then Stooq.');
+    _toast('Refreshing quotes from Yahoo, Stooq, and CoinGecko.');
+    final keys = await PortfolioStore().quoteKeys();
     final httpClient = http.Client();
     final updates = <Security, QuoteFetch>{};
     var missed = 0;
     try {
       for (final security in session.client.securities) {
-        if (yahooSymbols(security).isEmpty && stooqSymbols(security).isEmpty) {
+        final ticker = security.tickerSymbol?.trim();
+        if (ticker == null || ticker.isEmpty) {
           missed++;
           continue;
         }
-        final fetched = await fetchQuotes(httpClient, security);
+        final fetched = await fetchQuotes(httpClient, security, keys: keys);
         if (fetched == null) {
           missed++;
         } else {
@@ -660,6 +720,10 @@ class _TopBar extends StatelessWidget {
                     PopupMenuItem(
                       value: 'quotes',
                       child: Text('Refresh quotes'),
+                    ),
+                    PopupMenuItem(
+                      value: 'quote-keys',
+                      child: Text('Quote source keys'),
                     ),
                     PopupMenuItem(
                       value: 'rates',

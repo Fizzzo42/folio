@@ -3,8 +3,15 @@ import 'dart:convert';
 import 'package:folio_core/folio_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'feeds.dart';
+
 class StoredSession {
-  StoredSession({required this.label, required this.client, this.warnings = const [], this.sample = false});
+  StoredSession({
+    required this.label,
+    required this.client,
+    this.warnings = const [],
+    this.sample = false,
+  });
 
   final String label;
   final Client client;
@@ -25,10 +32,29 @@ class PortfolioStore {
     return StoredSession(
       label: map['label'] as String? ?? 'Portfolio',
       sample: map['sample'] as bool? ?? false,
-      warnings: (map['warnings'] as List?)?.map((e) => e.toString()).toList() ?? const [],
+      warnings:
+          (map['warnings'] as List?)?.map((e) => e.toString()).toList() ??
+          const [],
       client: Client.fromJson((map['client'] as Map).cast<String, Object?>()),
     );
   }
+
+  Future<QuoteKeys> quoteKeys() async {
+    final prefs = await SharedPreferences.getInstance();
+    return QuoteKeys(
+      finnhub: prefs.getString(_finnhubKey) ?? '',
+      alphaVantage: prefs.getString(_alphaVantageKey) ?? '',
+    );
+  }
+
+  Future<void> saveQuoteKeys(QuoteKeys keys) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_finnhubKey, keys.finnhub.trim());
+    await prefs.setString(_alphaVantageKey, keys.alphaVantage.trim());
+  }
+
+  static const _finnhubKey = 'folio.quote.finnhub';
+  static const _alphaVantageKey = 'folio.quote.alphavantage';
 
   Future<void> save(StoredSession session) async {
     final prefs = await SharedPreferences.getInstance();
