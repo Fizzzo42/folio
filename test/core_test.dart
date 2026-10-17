@@ -624,6 +624,64 @@ Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
     expect(client.accounts.single.transactions.last.unitSum(UnitType.tax), 125);
   });
 
+  test(
+    'Portfolio Performance and Trade Republic CSV exports book the same cash',
+    () {
+      final portfolio = Client(baseCurrency: 'EUR');
+      importBrokerCsv(portfolio, '''
+Datum;Typ;Wert;Buchungswährung;Bruttobetrag;Währung Bruttobetrag;Wechselkurs;Gebühren;Steuern;Stück;ISIN;WKN;Ticker-Symbol;Wertpapiername;Notiz
+2024-01-02T10:00;BUY;-100,50;EUR;;;;1,00;;2;IE00B4L5Y983;;;World;open
+2024-03-01T00:00;DIVIDENDS;5,00;EUR;;;;;1,25;;IE00B4L5Y983;;;World;
+''');
+      expect(portfolio.securities.single.name, 'World');
+      expect(portfolio.securities.single.isin, 'IE00B4L5Y983');
+      final buy = portfolio.portfolios.single.transactions.single;
+      expect(buy.amount, 10050);
+      expect(buy.shares, 2 * shareFactor);
+      expect(buy.unitSum(UnitType.fee), 100);
+      expect(
+        portfolio.accounts.single.transactions.last.type,
+        AccountTransactionType.dividends,
+      );
+      expect(
+        portfolio.accounts.single.transactions.last.unitSum(UnitType.tax),
+        125,
+      );
+
+      final tradeRepublic = Client(baseCurrency: 'EUR');
+      importBrokerCsv(tradeRepublic, '''
+datetime;date;account_type;category;type;asset_class;name;symbol;shares;price;amount;fee;tax;currency;original_amount;original_currency;fx_rate;description
+2021-08-06T00:00:00.000000Z;2021-08-06;DEFAULT;CASH;CUSTOMER_INPAYMENT;;;;;;352.450000;-2.45;;EUR;;;;inpayed
+2021-08-06T00:00:00.000000Z;2021-08-06;DEFAULT;TRADING;BUY;STOCK;Deutsche Telekom;DE0005557508;15.0000000000;17.664000;-264.96;-1.00;;EUR;;;;BUY DE0005557508
+2021-09-08T00:00:00.000000Z;2021-09-08;DEFAULT;TRADING;SELL;STOCK;Aker Carbon Capture;NO0010890304;-35.0000000000;2.315000;81.03;-1.00;;EUR;;;;SELL NO0010890304
+''');
+      final telekom = tradeRepublic.securities.firstWhere(
+        (security) => security.isin == 'DE0005557508',
+      );
+      final purchase = tradeRepublic.portfolios.single.transactions.firstWhere(
+        (tx) => tx.securityId == telekom.uuid,
+      );
+      expect(purchase.type, PortfolioTransactionType.buy);
+      expect(purchase.shares, 15 * shareFactor);
+      expect(purchase.amount, 26596);
+      expect(purchase.unitSum(UnitType.fee), 100);
+      final sale = tradeRepublic.portfolios.single.transactions.firstWhere(
+        (tx) => tx.type == PortfolioTransactionType.sell,
+      );
+      expect(sale.shares, 35 * shareFactor);
+      expect(sale.amount, 8003);
+      expect(sale.unitSum(UnitType.fee), 100);
+      final cash = tradeRepublic.accounts.single.transactions
+          .where((tx) => tx.securityId == null)
+          .toList();
+      expect(cash.map((tx) => tx.type), [
+        AccountTransactionType.deposit,
+        AccountTransactionType.fees,
+      ]);
+      expect(cash.map((tx) => tx.amount), [35245, 245]);
+    },
+  );
+
   test('due plan bookings can be written once', () {
     final client = Client(baseCurrency: 'EUR');
     final account = addAccount(client, name: 'Cash', currency: 'EUR');
