@@ -2546,6 +2546,42 @@ date,USD,CHF
       amount: 100000,
       date: DateTime.utc(2022, 10, 27),
     );
+    expectTrade(
+      'postfinance_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'NL0000009355',
+      currency: 'EUR',
+      name: 'UNILEVER DUTCH CERT',
+      shares: 60 * shareFactor,
+      amount: 285024,
+      fees: 858,
+      taxes: 426,
+      date: DateTime.utc(2018, 9, 25),
+    );
+    expectTrade(
+      'postfinance_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'IE00BD4TYL27',
+      currency: 'CHF',
+      name: 'UBSETF MSCI USA hdg to CHF',
+      shares: 308 * shareFactor,
+      amount: 746750,
+      fees: 260,
+      taxes: 1120,
+      date: DateTime.utc(2018, 9, 20),
+    );
+    expectDividend(
+      'postfinance_dividende01.txt',
+      isin: 'NL0000009355',
+      currency: 'EUR',
+      name: 'UNILEVER DUTCH CERT',
+      shares: 60 * shareFactor,
+      amount: 2093,
+      taxes: 369,
+      date: DateTime.utc(2019, 6, 5),
+    );
   });
 }
 

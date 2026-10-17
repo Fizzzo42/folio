@@ -21,7 +21,7 @@ class StatementImportException implements Exception {
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
 /// Baader Bank, DAB, GENO Broker, Tradegate, Revolut, and Swissquote
-/// (including Yuh) each have a reader. A statement can
+/// (including Yuh) and PostFinance each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -187,6 +187,9 @@ List<_Booking> _parseStatement(String text) {
   if (text.contains('TRADE REPUBLIC')) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
+  }
+  if (text.contains('PostFinance AG') || text.contains('hat PostFinance')) {
+    return _swissquote(text);
   }
   if (text.contains('Swissquote Bank')) return _swissquote(text);
   if (text.contains('tradegate.direct')) {
@@ -1578,17 +1581,24 @@ _Booking _swissquoteTrade(String text) {
     securityCurrency: row.group(2),
     isin: named.group(2),
     fees:
-        _swissLines(text, r'^Kommission Swissquote Bank AG [A-Z]{3} ') +
+        _swissLines(text, r'^Kommission(?: Swissquote Bank AG)? [A-Z]{3} ') +
         _swissLines(text, r'^Börsengebühren [A-Z]{3} '),
     tax: _swissLines(text, r'^Abgabe \(Eidg\. Stempelsteuer\) [A-Z]{3} '),
   );
 }
 
 _Booking _swissquoteDividend(String text) {
-  final named = RegExp(
+  final inline = RegExp(
     r'^(.+?) ISIN: ([A-Z]{2}[A-Z0-9]{9}[0-9])',
     multiLine: true,
   ).firstMatch(text);
+  final alone = RegExp(
+    r'^ISIN: ([A-Z]{2}[A-Z0-9]{9}[0-9])$',
+    multiLine: true,
+  ).firstMatch(text);
+  final titled = RegExp(r'^(.+?) NKN:', multiLine: true).firstMatch(text);
+  final name = inline?.group(1)?.trim() ?? titled?.group(1)?.trim();
+  final isin = inline?.group(2) ?? alone?.group(1);
   final shares = RegExp(
     r"^Anzahl ([\d'.]+)$",
     multiLine: true,
@@ -1605,7 +1615,11 @@ _Booking _swissquoteDividend(String text) {
     r"^Total ([A-Z]{3}) ([\d'.]+)",
     multiLine: true,
   ).firstMatch(text);
-  if (named == null || shares == null || when == null || total == null) {
+  if (name == null ||
+      isin == null ||
+      shares == null ||
+      when == null ||
+      total == null) {
     throw StatementImportException(
       'This Swissquote dividend is missing the security, the shares, or the amount.',
     );
@@ -1613,12 +1627,12 @@ _Booking _swissquoteDividend(String text) {
   return _Booking(
     kind: _StatementKind.dividend,
     date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
-    name: named.group(1)!.trim(),
+    name: name,
     shares: _swiss(shares.group(1)!, shareScale),
     amount: _swiss(total.group(2)!, moneyScale),
     currency: total.group(1)!,
     securityCurrency: perShare?.group(1),
-    isin: named.group(2),
+    isin: isin,
     tax:
         _swissLines(text, r'^Quellensteuer .+ [A-Z]{3} ') +
         _swissLines(text, r"^Zusätzlicher Steuerrückbehalt [\d'.]+% [A-Z]{3} "),
