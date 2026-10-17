@@ -42,7 +42,7 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 - More menu: CSV import, XML export, protobuf export (ZIP with `data.portfolio`), quote refresh, and an ECB daily-rate merge. Structure can book due investment plans.
 - Quote refresh tries Yahoo Finance chart JSON, then Stooq daily CSV. Neither needs a key. Live calls can fail when the source refuses the network; the ledger stays as it was.
 - Broker CSV with English or German headers. A sample statement is in the Samples menu.
-- Comdirect, Trade Republic, Scalable Capital, ING, DKB, Consorsbank, and flatex purchase statements. **More → Import statement** reads a PDF with a text layer (FlateDecode streams) or the extracted text. Each broker’s first Portfolio Performance purchase fixture books the same ISIN, shares, settlement, and fees.
+- Comdirect, Trade Republic, Scalable Capital, ING, DKB, Consorsbank, and flatex statements. **More → Import statement** reads a PDF with a text layer (FlateDecode streams) or the extracted text, in UTF-8 or Latin-1. Each broker’s first purchase fixture, and the first sale and dividend fixture, books the same ISIN, shares, settlement, fees, and taxes. A sale can be imported before the shares are held. A Scalable Capital account statement books the interest credit. Comdirect trade dates use the Geschäftstag.
 - Investment-plan preview and booking. A purchase uses the quote on that date. Rows without a quote, or with a currency mismatch, are shown and not written.
 
 ### Phase 4 — Proof
@@ -55,6 +55,6 @@ Shipped work is marked. Later phases stay out of the product until they can be t
 ## Still open
 
 - The snapshot categories sum to 285,431 cents, one cent under the final value of 285,432. That is the split Portfolio Performance publishes.
-- Broker PDF import covers comdirect, Trade Republic, Scalable Capital, ING, DKB, Consorsbank, and flatex purchases (and comdirect dividends) whose text can be extracted. Other brokers, other document types, and scanned PDFs are not read. CSV dialects beyond the Folio header and its German aliases are not read.
+- Broker PDF import covers purchases, sales, and dividends (with fees and taxes) for comdirect, Trade Republic, Scalable Capital, ING, DKB, Consorsbank, and flatex, plus a Scalable Capital interest credit. Other brokers, account statements, tax vouchers, transfers, and scanned PDFs are not read. CSV dialects beyond the Folio header and its German aliases are not read.
 - Quote feeds beyond Yahoo and Stooq, and any source that requires a key.
 - Windows, macOS, and iOS release builds on a machine with those SDKs. GitHub Actions workflows in `.github/workflows/native.yml` build them. An Android release APK builds in this environment. The Android emulator in this environment has not reached a booted system.

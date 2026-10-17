@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:folio_core/folio_core.dart';
@@ -193,7 +191,7 @@ class SessionController extends AsyncNotifier<Session> {
       if (header == '%PDF-') {
         importBrokerPdf(client, bytes);
       } else {
-        importBrokerStatement(client, utf8.decode(bytes, allowMalformed: true));
+        importBrokerStatement(client, decodeStatementText(bytes));
       }
     });
   }

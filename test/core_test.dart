@@ -5,6 +5,15 @@ import 'package:archive/archive.dart';
 import 'package:folio_core/folio_core.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+String _fixtureText(String path) {
+  final bytes = File(path).readAsBytesSync();
+  try {
+    return utf8.decode(bytes);
+  } on FormatException {
+    return latin1.decode(bytes);
+  }
+}
+
 void main() {
   test('market value uses half-up rounding at the money scale', () {
     final shares = 10 * shareFactor;
@@ -773,7 +782,7 @@ Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note
     expect(accountBalance(client.accounts.single), -862790);
     expect(
       client.portfolios.single.transactions.single.date,
-      DateTime.utc(2007, 5, 23),
+      DateTime.utc(2007, 5, 19),
     );
 
     final fromPdf = Client(baseCurrency: 'EUR');
@@ -846,7 +855,7 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
       final client = Client(baseCurrency: 'EUR');
       importBrokerStatement(
         client,
-        File('assets/samples/statements/$file').readAsStringSync(),
+        _fixtureText('assets/samples/statements/$file'),
       );
       final security = client.securities.single;
       final trade = client.portfolios.single.transactions.single;
@@ -918,6 +927,218 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
       date: DateTime.utc(2019, 4, 10),
     );
   });
+
+  test(
+    'sales, dividends, and interest match the Portfolio Performance fixtures',
+    () {
+      void load(String file, void Function(Client client) check) {
+        final client = Client(baseCurrency: 'EUR');
+        importBrokerStatement(
+          client,
+          _fixtureText('assets/samples/statements/$file'),
+        );
+        check(client);
+      }
+
+      void expectSale(
+        String file, {
+        required String isin,
+        required String name,
+        required int shares,
+        required int amount,
+        required DateTime date,
+        int fees = 0,
+        int taxes = 0,
+        String? wkn,
+      }) {
+        load(file, (client) {
+          final security = client.securities.single;
+          final trade = client.portfolios.single.transactions.single;
+          expect(security.isin, isin, reason: file);
+          expect(security.name, name, reason: file);
+          expect(security.wkn, wkn, reason: file);
+          expect(trade.type, PortfolioTransactionType.sell, reason: file);
+          expect(trade.shares, shares, reason: file);
+          expect(trade.amount, amount, reason: file);
+          expect(trade.date, date, reason: file);
+          expect(trade.unitSum(UnitType.fee), fees, reason: file);
+          expect(trade.unitSum(UnitType.tax), taxes, reason: file);
+          expect(accountBalance(client.accounts.single), amount, reason: file);
+        });
+      }
+
+      void expectDividend(
+        String file, {
+        required String name,
+        required int shares,
+        required int amount,
+        required int taxes,
+        required DateTime date,
+        String? isin,
+        String? wkn,
+        String securityCurrency = 'EUR',
+        DateTime? exDate,
+      }) {
+        load(file, (client) {
+          final security = client.securities.single;
+          final credit = client.accounts.single.transactions.single;
+          expect(security.isin, isin, reason: file);
+          expect(security.wkn, wkn, reason: file);
+          expect(security.name, name, reason: file);
+          expect(security.currency, securityCurrency, reason: file);
+          expect(credit.type, AccountTransactionType.dividends, reason: file);
+          expect(credit.shares, shares, reason: file);
+          expect(credit.amount, amount, reason: file);
+          expect(credit.date, date, reason: file);
+          expect(credit.exDate, exDate, reason: file);
+          expect(credit.unitSum(UnitType.tax), taxes, reason: file);
+          expect(accountBalance(client.accounts.single), amount, reason: file);
+        });
+      }
+
+      expectSale(
+        'traderepublic_verkauf01.txt',
+        isin: 'AU000000CUV3',
+        name: 'Clinuvel Pharmaceuticals Ltd. Registered Shares o.N.',
+        shares: 80 * shareFactor,
+        amount: 179229,
+        fees: 100,
+        taxes: 3231,
+        date: DateTime.utc(2019, 6, 18),
+      );
+      expectDividend(
+        'traderepublic_dividende01.txt',
+        isin: 'IE00B652H904',
+        name: 'iShsV-EM Dividend UCITS ETF Registered Shares USD o.N.',
+        shares: 10 * shareFactor,
+        amount: 418,
+        taxes: 93,
+        securityCurrency: 'USD',
+        date: DateTime.utc(2019, 9, 25),
+        exDate: DateTime.utc(2019, 9, 12),
+      );
+      expectSale(
+        'scalable_verkauf01.txt',
+        isin: 'LU2903252349',
+        name: 'Scalable MSCI AC World Xtrackers (Acc)',
+        shares: shareFactor,
+        amount: 860,
+        fees: 99,
+        date: DateTime.utc(2024, 12, 30),
+      );
+      expectDividend(
+        'scalable_dividende01.txt',
+        isin: 'US00123Q1040',
+        name: 'AGNC Investment Corp.',
+        shares: parseScaled('0.663129', shareScale),
+        amount: 7,
+        taxes: 1,
+        securityCurrency: 'USD',
+        date: DateTime.utc(2025, 1, 15),
+        exDate: DateTime.utc(2024, 12, 31),
+      );
+      load('scalable_zinsen01.txt', (client) {
+        final credit = client.accounts.single.transactions.single;
+        expect(credit.type, AccountTransactionType.interest);
+        expect(credit.amount, 1369);
+        expect(credit.date, DateTime.utc(2025, 3, 31));
+        expect(client.securities, isEmpty);
+      });
+      expectSale(
+        'ing_verkauf01.txt',
+        isin: 'DE0006632003',
+        wkn: '663200',
+        name: 'MorphoSys AG Inhaber-Aktien o.N.',
+        shares: 31 * shareFactor,
+        amount: 188764,
+        fees: 990,
+        date: DateTime.utc(2015, 5, 7),
+      );
+      expectDividend(
+        'ing_dividende01.txt',
+        isin: 'US5801351017',
+        wkn: '856958',
+        name: "McDonald's Corp. Registered Shares DL-,01",
+        shares: 66 * shareFactor,
+        amount: 4401,
+        taxes: 1510,
+        securityCurrency: 'USD',
+        date: DateTime.utc(2016, 12, 15),
+        exDate: DateTime.utc(2016, 11, 29),
+      );
+      expectSale(
+        'dkb_verkauf01.txt',
+        isin: 'AT0000A0U9J2',
+        wkn: 'A1MLSS',
+        name: '8,5 % SCHOLZ HOLDING INH.-SCHV. V.2012(2017)',
+        shares: 60 * shareFactor,
+        amount: 493719,
+        fees: 1000,
+        taxes: 48117,
+        date: DateTime.utc(2015, 10, 27),
+      );
+      expectDividend(
+        'dkb_dividende01.txt',
+        isin: 'DE000A1R1AN5',
+        wkn: 'A1R1AN',
+        name: 'PCC SE INH.-TEILSCHULDV. V.13(13/17)',
+        shares: 100 * shareFactor,
+        amount: 14452,
+        taxes: 3673,
+        date: DateTime.utc(2016, 1, 4),
+      );
+      expectSale(
+        'consorsbank_verkauf01.txt',
+        isin: 'US9286624021',
+        wkn: 'A0DPR2',
+        name: 'VOLKSWAGEN AG VZ ADR1/5',
+        shares: 140 * shareFactor,
+        amount: 579456,
+        fees: 2665,
+        taxes: 22679,
+        date: DateTime.utc(2015, 2, 18),
+      );
+      expectDividend(
+        'consorsbank_dividende01.txt',
+        wkn: 'ETF110',
+        name: 'COMS.-MSCI WORL.T.U.ETF I Namens-Aktien o.N.',
+        shares: 1370 * shareFactor,
+        amount: 32690,
+        taxes: 11710,
+        date: DateTime.utc(2015, 5, 8),
+        exDate: DateTime.utc(2015, 5, 8),
+      );
+      expectSale(
+        'flatex_verkauf01.txt',
+        isin: 'IE00B41RYL63',
+        wkn: 'A1JJTM',
+        name: 'SPDR BL.BA.EO AG.BD U.ETF',
+        shares: 151 * shareFactor,
+        amount: 952981,
+        fees: 841,
+        date: DateTime.utc(2019, 6, 20),
+      );
+      expectDividend(
+        'flatex_dividende01.txt',
+        isin: 'IE00B945VV12',
+        wkn: 'A1T8FS',
+        name: 'VANG.FTSE DEV.EU.UETF EOD',
+        shares: 197 * shareFactor,
+        amount: 3607,
+        taxes: 0,
+        date: DateTime.utc(2019, 4, 10),
+        exDate: DateTime.utc(2019, 3, 28),
+      );
+      expectSale(
+        'comdirect_verkauf01.txt',
+        isin: 'DE0009848002',
+        name: 'DWS Internet-Aktien Typ O',
+        shares: 67 * shareFactor,
+        amount: 100433,
+        date: DateTime.utc(2007, 2, 20),
+      );
+    },
+  );
 
   test(
     'performance snapshot categories match Portfolio Performance for 2 to 14 Jan 2015',
