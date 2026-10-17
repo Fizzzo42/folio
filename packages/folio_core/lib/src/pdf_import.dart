@@ -20,7 +20,7 @@ class StatementImportException implements Exception {
 /// is accepted by [importBrokerPdf], which pulls those strings out of the
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
-/// Baader Bank, DAB, GENO Broker, and Tradegate each have a reader. A statement can
+/// Baader Bank, DAB, GENO Broker, Tradegate, and Revolut each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -158,6 +158,7 @@ class _Booking {
     required this.currency,
     this.isin,
     this.wkn,
+    this.ticker,
     this.securityCurrency,
     this.exDate,
     this.fees = 0,
@@ -173,6 +174,7 @@ class _Booking {
   final String? securityCurrency;
   final String? isin;
   final String? wkn;
+  final String? ticker;
   final DateTime? exDate;
   final int fees;
   final int tax;
@@ -186,6 +188,10 @@ List<_Booking> _parseStatement(String text) {
     return [_tradeRepublic(text)];
   }
   if (text.contains('tradegate.direct')) return _tradegate(text);
+  if (text.contains('Revolut Trading Ltd') ||
+      text.contains('Revolut Securities Europe')) {
+    return [_revolutTrade(text)];
+  }
   if (text.contains('Baader Bank')) return [_baader(text)];
   if (text.contains('Scalable Capital')) return [_scalable(text)];
   if (text.contains('ING-DiBa') || text.contains('ING DiBa'))
@@ -1505,7 +1511,93 @@ Security _statementSecurity(Client client, _Booking booking) {
     currency: booking.securityCurrencyOrSettlement,
     isin: isin,
     wkn: wkn,
+    tickerSymbol: booking.ticker,
   );
+}
+
+_Booking _revolutTrade(String text) {
+  if (!RegExp(r'^Order details$', multiLine: true).hasMatch(text)) {
+    throw StatementImportException(
+      'This Revolut account statement is not read yet.',
+    );
+  }
+  final row = RegExp(
+    r'^([A-Z0-9]{1,6}(?:\.[A-Z]{1,4})?) (.+) ([A-Z]{2}[A-Z0-9]{9}[0-9]) (Buy|Sell) ([\d.,]+) ([€$£])([\d.,]+)(?: ([€$£])([\d.,]+))? (\d{2}) ([A-Za-z]{3}) (\d{4})$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (row == null) {
+    throw StatementImportException(
+      'This Revolut confirmation is missing the order line.',
+    );
+  }
+  final secondAmount = row.group(9);
+  final amount = secondAmount ?? row.group(7)!;
+  final symbol = secondAmount == null ? row.group(6)! : row.group(8)!;
+  final fee = RegExp(
+    r'^Total Fee charged ([€$£])([\d.,]+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  return _Booking(
+    kind: row.group(4) == 'Sell' ? _StatementKind.sell : _StatementKind.buy,
+    date: _englishDate(row.group(10)!, row.group(11)!, row.group(12)!),
+    name: row.group(2)!.trim(),
+    shares: _scaled(row.group(5)!, shareScale),
+    amount: _symbolMoney(amount),
+    currency: _currencySymbol(symbol),
+    securityCurrency: _currencySymbol(symbol),
+    isin: row.group(3),
+    ticker: row.group(1),
+    fees: fee == null ? 0 : _symbolMoney(fee.group(2)!),
+  );
+}
+
+DateTime _englishDate(String day, String month, String year) {
+  const months = {
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'apr': 4,
+    'may': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'nov': 11,
+    'dec': 12,
+  };
+  final number = months[month.toLowerCase()];
+  if (number == null) {
+    throw StatementImportException('The statement date is not a month name.');
+  }
+  return DateTime.utc(int.parse(year), number, int.parse(day));
+}
+
+String _currencySymbol(String symbol) {
+  return switch (symbol) {
+    '€' => 'EUR',
+    '\$' => 'USD',
+    '£' => 'GBP',
+    _ => throw StatementImportException(
+      'The statement currency $symbol is not read.',
+    ),
+  };
+}
+
+int _symbolMoney(String raw) {
+  var text = raw.trim();
+  final lastComma = text.lastIndexOf(',');
+  final lastDot = text.lastIndexOf('.');
+  if (lastComma >= 0 && lastDot >= 0) {
+    text = lastComma > lastDot
+        ? text.replaceAll('.', '').replaceAll(',', '.')
+        : text.replaceAll(',', '');
+  } else if (RegExp(r'^\d{1,3}(,\d{3})+$').hasMatch(text)) {
+    text = text.replaceAll(',', '');
+  } else if (lastComma >= 0) {
+    text = text.replaceAll(',', '.');
+  }
+  return parseScaled(text, moneyScale);
 }
 
 List<_Booking> _tradegate(String text) {

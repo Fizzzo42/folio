@@ -2051,6 +2051,8 @@ date,USD,CHF
       required int taxes,
       String? isin,
       String? wkn,
+      String? ticker,
+      String? currency,
       int securityIndex = 0,
     }) {
       final client = load(file);
@@ -2059,6 +2061,12 @@ date,USD,CHF
       expect(security.isin, isin, reason: file);
       expect(security.wkn, wkn, reason: file);
       expect(security.name, name, reason: file);
+      if (ticker != null) {
+        expect(security.tickerSymbol, ticker, reason: file);
+      }
+      if (currency != null) {
+        expect(security.currency, currency, reason: file);
+      }
       expect(trade.type, type, reason: file);
       expect(trade.shares, shares, reason: file);
       expect(trade.amount, amount, reason: file);
@@ -2451,6 +2459,34 @@ date,USD,CHF
       taxes: 243 + 13,
       date: DateTime.utc(2024, 6, 26),
       exDate: DateTime.utc(2024, 6, 13),
+    );
+    expectTrade(
+      'revolut_buy01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'IE00BFY0GT14',
+      ticker: 'SPPW',
+      currency: 'EUR',
+      name: 'SPDR MSCI World UCITS ETF (Acc)',
+      shares: parseScaled('2.61848651', shareScale),
+      amount: 10000,
+      fees: 0,
+      taxes: 0,
+      date: DateTime.utc(2025, 1, 6),
+    );
+    expectTrade(
+      'revolut_sell01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'US88160R1014',
+      ticker: 'TSLA',
+      currency: 'USD',
+      name: 'Tesla',
+      shares: parseScaled('2.1451261', shareScale),
+      amount: 116612,
+      fees: 2,
+      taxes: 0,
+      date: DateTime.utc(2021, 11, 3),
     );
   });
 }
