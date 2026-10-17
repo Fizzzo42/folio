@@ -14,20 +14,31 @@ class QuoteFetch {
 
 /// Keys for quote sources that refuse anonymous calls. Empty means that source is skipped.
 class QuoteKeys {
-  const QuoteKeys({this.finnhub = '', this.alphaVantage = ''});
+  const QuoteKeys({
+    this.finnhub = '',
+    this.alphaVantage = '',
+    this.twelveData = '',
+    this.eod = '',
+  });
 
   final String finnhub;
   final String alphaVantage;
+  final String twelveData;
+  final String eod;
 
   bool get hasFinnhub => finnhub.trim().isNotEmpty;
   bool get hasAlphaVantage => alphaVantage.trim().isNotEmpty;
+  bool get hasTwelveData => twelveData.trim().isNotEmpty;
+  bool get hasEod => eod.trim().isNotEmpty;
 }
 
-/// Tries the security's own feed when it is Kraken or Binance, then Yahoo
-/// Finance, Stooq, and CoinGecko for a known crypto ticker. A ticker with a
-/// slash is also asked of Kraken, and a ticker ending in USDT, USDC, or BUSD
-/// is asked of Binance. Finnhub and Alpha Vantage run only when [keys] holds
-/// a token. Returns null when no source answers with a close.
+/// Tries the security's own feed when it is Kraken, Binance, Eurostat HICP
+/// (`EUROSTATHICP`), an HTML table (`GENERIC_HTML_TABLE`), Twelve Data, or
+/// EOD Historical Data (`EODHISTORICALDATA`), then Yahoo Finance, Stooq, and
+/// CoinGecko for a known crypto ticker. A ticker with a slash is also asked of
+/// Kraken, and a ticker ending in USDT, USDC, or BUSD is asked of Binance.
+/// Twelve Data, EOD, Finnhub, and Alpha Vantage run only when [keys] holds a
+/// token. Returns null when no source answers with a close.
 Future<QuoteFetch?> fetchQuotes(
   http.Client client,
   Security security, {
@@ -42,6 +53,28 @@ Future<QuoteFetch?> fetchQuotes(
   if (ticker != null && ticker.isNotEmpty && feed == 'BINANCE') {
     final prices = await _binance(client, ticker);
     if (prices.isNotEmpty) return QuoteFetch(prices, 'BINANCE');
+  }
+  if (ticker != null && ticker.isNotEmpty && feed == 'EUROSTATHICP') {
+    final prices = await _eurostat(client, ticker);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'EUROSTATHICP');
+  }
+  if (feed == 'GENERIC_HTML_TABLE') {
+    final prices = await _htmlTable(client, security.feedUrl);
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'GENERIC_HTML_TABLE');
+  }
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      feed == 'TWELVEDATA' &&
+      keys.hasTwelveData) {
+    final prices = await _twelveData(client, ticker, keys.twelveData.trim());
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'TWELVEDATA');
+  }
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      feed == 'EODHISTORICALDATA' &&
+      keys.hasEod) {
+    final prices = await _eod(client, ticker, keys.eod.trim());
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'EODHISTORICALDATA');
   }
   for (final symbol in yahooSymbols(security)) {
     final prices = await _yahoo(client, symbol);
@@ -70,6 +103,20 @@ Future<QuoteFetch?> fetchQuotes(
       !ticker.contains('.')) {
     final prices = await _binance(client, ticker);
     if (prices.isNotEmpty) return QuoteFetch(prices, 'BINANCE');
+  }
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      keys.hasTwelveData &&
+      feed != 'TWELVEDATA') {
+    final prices = await _twelveData(client, ticker, keys.twelveData.trim());
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'TWELVEDATA');
+  }
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      keys.hasEod &&
+      feed != 'EODHISTORICALDATA') {
+    final prices = await _eod(client, ticker, keys.eod.trim());
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'EODHISTORICALDATA');
   }
   if (ticker != null && ticker.isNotEmpty && keys.hasFinnhub) {
     final prices = await _finnhub(client, ticker, keys.finnhub.trim());
@@ -219,6 +266,84 @@ Future<List<Price>> _stooq(http.Client client, String symbol) async {
         .timeout(const Duration(seconds: 12));
     if (response.statusCode != 200) return const [];
     return parseStooqCsv(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _eurostat(http.Client client, String geo) async {
+  try {
+    final uri = Uri.parse(
+      'https://ec.europa.eu/eurostat/api/dissemination/statistics/1.0/data/prc_hicp_minr'
+      '?format=JSON&coicop18=TOTAL&unit=I25&lang=EN&geo=${Uri.encodeComponent(geo.toUpperCase())}',
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseEurostatHicp(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _htmlTable(http.Client client, String? url) async {
+  final target = url?.trim() ?? '';
+  if (target.isEmpty) return const [];
+  try {
+    final response = await client
+        .get(Uri.parse(target), headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseHtmlPriceTable(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _twelveData(
+  http.Client client,
+  String ticker,
+  String token,
+) async {
+  try {
+    final upper = ticker.toUpperCase();
+    final dot = upper.indexOf('.');
+    final symbol = dot < 0 ? upper : upper.substring(0, dot);
+    final mic = dot < 0 ? '' : upper.substring(dot + 1);
+    final query = {
+      'symbol': symbol,
+      'interval': '1day',
+      'apikey': token,
+      if (mic.isNotEmpty) 'mic_code': mic,
+    };
+    final uri = Uri.https('api.twelvedata.com', '/time_series', query);
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseTwelveDataSeries(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _eod(
+  http.Client client,
+  String ticker,
+  String token,
+) async {
+  try {
+    final uri = Uri.https(
+      'eodhistoricaldata.com',
+      '/api/eod/${Uri.encodeComponent(ticker)}',
+      {'api_token': token, 'fmt': 'json', 'period': 'd'},
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseEodHistorical(response.body);
   } catch (_) {
     return const [];
   }

@@ -470,32 +470,52 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     if (!mounted) return;
     final finnhub = TextEditingController(text: current.finnhub);
     final alpha = TextEditingController(text: current.alphaVantage);
+    final twelve = TextEditingController(text: current.twelveData);
+    final eod = TextEditingController(text: current.eod);
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Quote source keys'),
         content: SizedBox(
           width: 420,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'Yahoo, Stooq, and CoinGecko need no key. Finnhub and Alpha Vantage are used only after one is saved here. The keys stay on this device.',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: finnhub,
-                decoration: const InputDecoration(labelText: 'Finnhub API key'),
-              ),
-              const SizedBox(height: 8),
-              TextField(
-                controller: alpha,
-                decoration: const InputDecoration(
-                  labelText: 'Alpha Vantage API key',
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Yahoo, Stooq, CoinGecko, Kraken, Binance, and Eurostat need no key. An HTML feed uses the address stored on the security. Twelve Data, EOD Historical Data, Finnhub, and Alpha Vantage are used only after a key is saved here. The keys stay on this device.',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: finnhub,
+                  decoration: const InputDecoration(
+                    labelText: 'Finnhub API key',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: alpha,
+                  decoration: const InputDecoration(
+                    labelText: 'Alpha Vantage API key',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: twelve,
+                  decoration: const InputDecoration(
+                    labelText: 'Twelve Data API key',
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: eod,
+                  decoration: const InputDecoration(
+                    labelText: 'EOD Historical Data API key',
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -512,11 +532,18 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     );
     if (saved == true) {
       await PortfolioStore().saveQuoteKeys(
-        QuoteKeys(finnhub: finnhub.text, alphaVantage: alpha.text),
+        QuoteKeys(
+          finnhub: finnhub.text,
+          alphaVantage: alpha.text,
+          twelveData: twelve.text,
+          eod: eod.text,
+        ),
       );
       _toast('Saved the quote source keys on this device.');
     }
     finnhub.dispose();
+    twelve.dispose();
+    eod.dispose();
     alpha.dispose();
   }
 

@@ -620,6 +620,68 @@ void main() {
       '[[${stamp * 1000},"1","2","1","46.425","10"]]',
     );
     expect(binance.single.value, parseScaled('46.425', quoteScale));
+    final eurostat = parseEurostatHicp(
+      '{"value":{"0":100.67,"1":100.79},"dimension":{"time":{"category":{"index":{"2025-12":0,"2026-01":1}}}}}',
+    );
+    expect(eurostat, hasLength(2));
+    expect(eurostat.first.date, DateTime.utc(2025, 12, 1));
+    expect(eurostat.first.value, parseScaled('100.67', quoteScale));
+    expect(eurostat.last.date, DateTime.utc(2026, 1, 1));
+    expect(eurostat.last.value, parseScaled('100.79', quoteScale));
+    expect(parseEurostatHicp('{"value":{"0":100.67}}'), isEmpty);
+    final twelve = parseTwelveDataSeries(
+      '{"values":[{"datetime":"2024-01-02","close":"46.425"}]}',
+    );
+    expect(twelve.single.value, parseScaled('46.425', quoteScale));
+    expect(parseTwelveDataSeries('{"status":"error","code":401}'), isEmpty);
+    final eod = parseEodHistorical(
+      '[{"date":"2024-01-02","close":46.425,"high":47,"low":46,"volume":10}]',
+    );
+    expect(eod.single.date, DateTime.utc(2024, 1, 2));
+    expect(eod.single.high, parseScaled('47', quoteScale));
+    final html = parseHtmlPriceTable(
+      '<table><tr><th>Datum</th><th>Schluss</th></tr><tr><td>02.01.2024</td><td>46,425</td></tr></table>',
+    );
+    expect(html.single.date, DateTime.utc(2024, 1, 2));
+    expect(html.single.value, parseScaled('46.425', quoteScale));
+    final historical = parseHtmlPriceTable(
+      File(
+        'assets/samples/quotes/HTMLTableQuoteFeedHistoricalSample.html',
+      ).readAsStringSync(),
+    );
+    expect(historical, hasLength(3));
+    expect(historical.first.date, DateTime.utc(2020, 12, 3));
+    expect(historical.first.value, parseScaled('675', quoteScale));
+    expect(historical.first.high, parseScaled('675', quoteScale));
+    expect(historical.first.low, parseScaled('665.89', quoteScale));
+    expect(historical[1].value, parseScaled('675.37', quoteScale));
+    expect(historical[1].low, parseScaled('667.46', quoteScale));
+    expect(historical.last.date, DateTime.utc(2020, 12, 7));
+    expect(historical.last.value, parseScaled('677.13', quoteScale));
+    expect(historical.last.high, parseScaled('680.31', quoteScale));
+    expect(historical.last.low, parseScaled('677.13', quoteScale));
+    final priced = parseHtmlPriceTable(
+      File(
+        'assets/samples/quotes/HTMLTableQuoteFeedHistoricalSample2.html',
+      ).readAsStringSync(),
+    );
+    expect(priced, hasLength(2));
+    expect(priced.last.date, DateTime.utc(2022, 8, 24));
+    expect(priced.last.value, parseScaled('1.55', quoteScale));
+    expect(priced.last.high, parseScaled('1.78', quoteScale));
+    expect(priced.last.low, parseScaled('1.54', quoteScale));
+    final times = parseHtmlPriceTable(
+      File(
+        'assets/samples/quotes/HTMLTableQuoteFeedNonHistoricalSample.html',
+      ).readAsStringSync(),
+    );
+    expect(times.single.value, parseScaled('671.4', quoteScale));
+    final hun = parseHtmlPriceTable(
+      '<table><tbody><tr class="header"><td>Date</td><td>Unit price</td><td>Net asset value</td></tr>'
+      '<tr><td>2021.12.28.</td><td>2.307738</td><td>5,100,101,762</td></tr></tbody></table>',
+    );
+    expect(hun.single.date, DateTime.utc(2021, 12, 28));
+    expect(hun.single.value, parseScaled('2.307738', quoteScale));
     expect(
       parseBinanceKlines('[[${stamp * 1000},"1","2","1","0","10"]]'),
       isEmpty,
@@ -1730,7 +1792,10 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
       );
 
       final taxOnStatement = read('traderepublic_kontoauszug03.txt');
-      expect(taxOnStatement.accounts.single.transactions.single.type, AccountTransactionType.taxRefund);
+      expect(
+        taxOnStatement.accounts.single.transactions.single.type,
+        AccountTransactionType.taxRefund,
+      );
       expect(taxOnStatement.accounts.single.transactions.single.amount, 420);
       expect(
         taxOnStatement.accounts.single.transactions.single.date,
@@ -1738,7 +1803,11 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
       );
 
       final mixed = read('traderepublic_kontoauszug04.txt');
-      expect(mixed.accounts.single.transactions.map((tx) => tx.amount), [12345, 12345, 12345]);
+      expect(mixed.accounts.single.transactions.map((tx) => tx.amount), [
+        12345,
+        12345,
+        12345,
+      ]);
       expect(mixed.accounts.single.transactions.map((tx) => tx.date), [
         DateTime.utc(2021, 1, 13),
         DateTime.utc(2021, 1, 28),
