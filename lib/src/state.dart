@@ -179,8 +179,8 @@ class SessionController extends AsyncNotifier<Session> {
     return session;
   }
 
-  Future<String?> importCsvText(String csv) {
-    return mutate((client) => importBrokerCsv(client, csv));
+  Future<String?> importCsvText(String csv, {String? name}) {
+    return mutate((client) => importBrokerCsv(client, csv, name: name));
   }
 
   Future<String?> importStatementBytes(List<int> bytes) {

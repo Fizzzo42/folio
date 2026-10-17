@@ -702,6 +702,126 @@ datetime;date;account_type;category;type;asset_class;name;symbol;shares;price;am
     },
   );
 
+  test(
+    'an XTB cash-operations CSV matches the Portfolio Performance fixture',
+    () {
+      final raw = _fixtureText(
+        'assets/samples/statements/xtb_eur_account_sample.csv',
+      );
+      void check(Client client) {
+        expect(client.securities, hasLength(1));
+        expect(client.securities.single.name, 'Example ETF');
+        expect(client.securities.single.tickerSymbol, 'EXAM.DE');
+        expect(client.portfolios.single.transactions, hasLength(4));
+        final buys = client.portfolios.single.transactions
+            .where((tx) => tx.type == PortfolioTransactionType.buy)
+            .toList();
+        expect(buys.map((tx) => tx.shares), [
+          2 * shareFactor,
+          parseScaled('0.02', shareScale),
+        ]);
+        expect(buys.map((tx) => tx.amount), [5025, 56]);
+        final sells = client.portfolios.single.transactions
+            .where((tx) => tx.type == PortfolioTransactionType.sell)
+            .toList();
+        expect(sells.map((tx) => tx.shares), [
+          parseScaled('0.5', shareScale),
+          parseScaled('0.1', shareScale),
+        ]);
+        expect(sells.map((tx) => tx.amount), [2475, 500]);
+        final cash = client.accounts.single.transactions;
+        AccountTransaction typed(AccountTransactionType type, int amount) {
+          return cash.firstWhere(
+            (tx) => tx.type == type && tx.amount == amount,
+          );
+        }
+
+        expect(
+          typed(AccountTransactionType.deposit, 10000).note,
+          'Deposit (XTB ID: 1)',
+        );
+        expect(typed(AccountTransactionType.removal, 1000).amount, 1000);
+        final dividend = typed(AccountTransactionType.dividends, 35);
+        expect(dividend.securityId, client.securities.single.uuid);
+        final spinoff = typed(AccountTransactionType.dividends, 96);
+        expect(spinoff.securityId, client.securities.single.uuid);
+        expect(
+          cash
+              .where((tx) => tx.type == AccountTransactionType.taxes)
+              .map((tx) => tx.amount),
+          containsAll([5, 12]),
+        );
+        expect(
+          typed(AccountTransactionType.interestCharge, 4).securityId,
+          isNull,
+        );
+        expect(typed(AccountTransactionType.interest, 3).securityId, isNull);
+        final interest = typed(AccountTransactionType.interest, 6);
+        expect(interest.unitSum(UnitType.tax), 1);
+        expect(interest.securityId, isNull);
+        expect(
+          typed(AccountTransactionType.interestCharge, 250).note,
+          'ETHEREUM: Profit of position #102 (XTB ID: 18)',
+        );
+        expect(
+          typed(AccountTransactionType.interestCharge, 20).note,
+          'ETHEREUM: Swap of position #102 (XTB ID: 19)',
+        );
+        expect(
+          typed(AccountTransactionType.interest, 125).note,
+          'Example ETF: Profit of position #103 (XTB ID: 20)',
+        );
+        expect(typed(AccountTransactionType.interest, 125).securityId, isNull);
+        expect(accountBalance(client.accounts.single), 6868);
+        expect(
+          cash.where(
+            (tx) => tx.note?.contains('Transfer between accounts') ?? false,
+          ),
+          isEmpty,
+        );
+      }
+
+      final eight = Client(baseCurrency: 'EUR');
+      importBrokerCsv(eight, raw, name: 'EUR_account_sample.csv');
+      check(eight);
+
+      final lines = raw.split(RegExp(r'\r?\n'));
+      final ten = StringBuffer();
+      for (var i = 0; i < 4; i++) {
+        ten.writeln('${lines[i]};;');
+      }
+      ten.writeln(
+        'Type;Instrument;Ticker;Category;Time;Amount;ID;Comment;Product;Position ID',
+      );
+      for (var i = 5; i < lines.length; i++) {
+        if (lines[i].trim().isEmpty) continue;
+        final columns = lines[i].split(';');
+        if (columns[0] == 'Total') {
+          ten.writeln('Total;;;;;${columns[4]};;;;');
+        } else {
+          ten.writeln(
+            [
+              columns[0],
+              columns[2],
+              columns[1],
+              '',
+              columns[3],
+              columns[4],
+              columns[5],
+              columns[6],
+              columns[7],
+              '',
+            ].join(';'),
+          );
+        }
+      }
+      final wide = Client(baseCurrency: 'USD');
+      importBrokerCsv(wide, ten.toString(), name: 'EUR_ten_column_sample.csv');
+      expect(wide.accounts.single.currency, 'EUR');
+      check(wide);
+    },
+  );
+
   test('due plan bookings can be written once', () {
     final client = Client(baseCurrency: 'EUR');
     final account = addAccount(client, name: 'Cash', currency: 'EUR');

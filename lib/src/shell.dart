@@ -265,7 +265,10 @@ class _FolioShellState extends ConsumerState<FolioShell> {
       setState(() => _busy = true);
       final error = await ref
           .read(sessionProvider.notifier)
-          .importCsvText(utf8.decode(bytes, allowMalformed: true));
+          .importCsvText(
+            utf8.decode(bytes, allowMalformed: true),
+            name: picked.files.single.name,
+          );
       _toast(error ?? 'Imported ${picked.files.single.name}.');
     } on CsvImportException catch (error) {
       _toast(error.message);

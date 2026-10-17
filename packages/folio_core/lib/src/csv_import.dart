@@ -16,15 +16,22 @@ class CsvImportException implements Exception {
 /// are accepted, as is Portfolio Performance’s account-transaction export
 /// (`Date,Type,Value,…` or `Datum;Typ;Wert;…`). A semicolon is used when the
 /// header has more semicolons than commas. Trade Republic’s transaction export
-/// (`datetime;date;type;symbol;…`) is read as well.
+/// (`datetime;date;type;symbol;…`) is read as well. An XTB cash-operations
+/// export (`Account number` / `Cash Operations`, 8 or 10 columns) is read
+/// too. Its currency is the `EUR_` prefix of [name], or the ledger currency.
 ///
 /// Dates are `yyyy-mm-dd` or `dd.mm.yyyy`. Amounts are the cash that moved.
 /// A leading minus is the sign Portfolio Performance writes for a debit; the
 /// booked amount is the absolute value. Fees and taxes are recorded on the
 /// transaction and are not added on top of the amount. Securities are matched
 /// by ISIN, then ticker. A sale is booked even when the shares are not held yet.
-void importBrokerCsv(Client client, String csv) {
-  final rows = _rows(csv, _delimiter(csv));
+void importBrokerCsv(Client client, String csv, {String? name}) {
+  final body = csv.startsWith('\uFEFF') ? csv.substring(1) : csv;
+  if (_isXtb(body)) {
+    _importXtb(client, body, name: name);
+    return;
+  }
+  final rows = _rows(body, _delimiter(body));
   if (rows.length < 2) {
     throw CsvImportException('The CSV needs a header and at least one row.');
   }
@@ -478,4 +485,342 @@ List<List<String>> _rows(String csv, String delimiter) {
     rows.add(List.of(row));
   }
   return rows;
+}
+
+bool _isXtb(String csv) {
+  final lines = csv
+      .split(RegExp(r'\r?\n'))
+      .where((line) => line.trim().isNotEmpty)
+      .take(2)
+      .toList();
+  return lines.length == 2 &&
+      lines[0].startsWith('Account number') &&
+      lines[1].startsWith('Cash Operations');
+}
+
+void _importXtb(Client client, String csv, {String? name}) {
+  final rows = _rows(csv, ';');
+  if (rows.length < 6 ||
+      rows[0].first.trim() != 'Account number' ||
+      rows[1].first.trim() != 'Cash Operations') {
+    throw CsvImportException(
+      'That file is not an XTB cash-operations CSV export.',
+    );
+  }
+  final header = rows[4].map((cell) => cell.trim()).toList();
+  final columns = _xtbColumns(header);
+  if (columns == null) {
+    throw CsvImportException(
+      'That file is not an XTB cash-operations CSV export.',
+    );
+  }
+  final currency = _xtbCurrency(client, name);
+  final account = _account(client, 'XTB', currency);
+  final portfolio = _portfolio(client, 'XTB', account);
+  final taxes = _xtbInterestTaxes(rows, columns);
+  final transfers = _xtbTransfers(rows, columns);
+  for (var i = 5; i < rows.length; i++) {
+    final type = _xtbCell(rows[i], 0);
+    if (type.isEmpty ||
+        type == 'Total' ||
+        taxes.containsKey(i) && taxes[i] == -1) {
+      continue;
+    }
+    if (taxes[i] == -1 || transfers.contains(i)) continue;
+    _xtbRow(
+      client,
+      rows: rows,
+      index: i,
+      taxIndex: taxes[i],
+      columns: columns,
+      account: account,
+      portfolio: portfolio,
+      currency: currency,
+    );
+  }
+}
+
+/// Interest row index to the paired tax row. A tax row maps to -1 so it is skipped.
+Map<int, int> _xtbInterestTaxes(List<List<String>> rows, _XtbColumns columns) {
+  final matches = <int, int>{};
+  final used = <int>{};
+  for (var i = 5; i < rows.length; i++) {
+    if (_xtbCell(rows[i], 0) != 'Free funds interest') continue;
+    final wanted = _xtbCell(
+      rows[i],
+      columns.comment,
+    ).replaceAll('Interest ', 'Interest Tax ');
+    final day = _xtbTime(_xtbCell(rows[i], columns.time));
+    for (var j = 5; j < rows.length; j++) {
+      if (used.contains(j) ||
+          _xtbCell(rows[j], 0) != 'Free funds interest tax') {
+        continue;
+      }
+      if (_xtbCell(rows[j], columns.comment) != wanted) continue;
+      final taxDay = _xtbTime(_xtbCell(rows[j], columns.time));
+      if (taxDay.year != day.year ||
+          taxDay.month != day.month ||
+          taxDay.day != day.day) {
+        continue;
+      }
+      matches[i] = j;
+      matches[j] = -1;
+      used.add(j);
+      break;
+    }
+  }
+  return matches;
+}
+
+Set<int> _xtbTransfers(List<List<String>> rows, _XtbColumns columns) {
+  final paired = <int>{};
+  for (var i = 5; i < rows.length; i++) {
+    final type = _xtbCell(rows[i], 0);
+    if (type != 'Transfer' && type != 'Subaccount transfer') continue;
+    if (paired.contains(i)) continue;
+    final amount = _scaled(_xtbCell(rows[i], columns.amount), moneyScale);
+    if (amount >= 0) continue;
+    for (var j = 5; j < rows.length; j++) {
+      if (i == j || paired.contains(j) || _xtbCell(rows[j], 0) != type)
+        continue;
+      if (_xtbCell(rows[j], columns.time) != _xtbCell(rows[i], columns.time)) {
+        continue;
+      }
+      if (_xtbCell(rows[j], columns.comment) !=
+          _xtbCell(rows[i], columns.comment)) {
+        continue;
+      }
+      final incoming = _scaled(_xtbCell(rows[j], columns.amount), moneyScale);
+      if (incoming == -amount) {
+        paired.add(i);
+        paired.add(j);
+        break;
+      }
+    }
+  }
+  return paired;
+}
+
+void _xtbRow(
+  Client client, {
+  required List<List<String>> rows,
+  required int index,
+  required int? taxIndex,
+  required _XtbColumns columns,
+  required Account account,
+  required Portfolio portfolio,
+  required String currency,
+}) {
+  final row = rows[index];
+  final type = _xtbCell(row, 0);
+  final when = _xtbTime(_xtbCell(row, columns.time));
+  final signed = _scaled(_xtbCell(row, columns.amount), moneyScale);
+  var amount = signed.abs();
+  final comment = _xtbCell(row, columns.comment);
+  var note = '$comment (XTB ID: ${_xtbCell(row, columns.id)})';
+  final ticker = _xtbCell(row, columns.ticker);
+  final instrument = _xtbCell(row, columns.instrument);
+  switch (type) {
+    case 'Stock purchase':
+    case 'Stock sale':
+    case 'Stock sell':
+      final shares = RegExp(
+        r'^(?:OPEN BUY|CLOSE (?:BUY|SELL)) (\d+(?:\.\d+)?)(?:/\d+(?:\.\d+)?)? @ .*$',
+      ).firstMatch(comment);
+      if (shares == null) {
+        throw CsvImportException(
+          'XTB row ${index + 1} does not say how many shares were traded.',
+        );
+      }
+      addTrade(
+        client,
+        portfolio: portfolio,
+        account: account,
+        security: _security(
+          client,
+          ticker: ticker,
+          isin: '',
+          currency: currency,
+          name: instrument,
+        ),
+        type: type == 'Stock purchase'
+            ? PortfolioTransactionType.buy
+            : PortfolioTransactionType.sell,
+        date: when,
+        shares: _scaled(shares.group(1)!, shareScale),
+        amount: amount,
+        note: note,
+        enforceHoldings: false,
+      );
+    case 'Deposit':
+    case 'Withdrawal':
+    case 'Dividend':
+    case 'Spinoff':
+    case 'Withholding tax':
+    case 'Tax IFTT':
+    case 'Swap':
+    case 'Close trade':
+    case 'Free funds interest':
+    case 'Free funds interest tax':
+      final cash = switch (type) {
+        'Deposit' => AccountTransactionType.deposit,
+        'Withdrawal' => AccountTransactionType.removal,
+        'Dividend' || 'Spinoff' => AccountTransactionType.dividends,
+        'Free funds interest' => AccountTransactionType.interest,
+        'Swap' || 'Close trade' =>
+          signed > 0
+              ? AccountTransactionType.interest
+              : AccountTransactionType.interestCharge,
+        _ => AccountTransactionType.taxes,
+      };
+      final withSecurity =
+          type == 'Dividend' ||
+          type == 'Spinoff' ||
+          type == 'Withholding tax' ||
+          type == 'Tax IFTT';
+      if (type == 'Swap' || type == 'Close trade') {
+        note = '$instrument: $note';
+      }
+      var tax = 0;
+      if (taxIndex != null && taxIndex >= 0) {
+        tax = _scaled(
+          _xtbCell(rows[taxIndex], columns.amount),
+          moneyScale,
+        ).abs();
+        if (tax > amount) {
+          throw CsvImportException(
+            'XTB row ${index + 1} has more interest tax than interest.',
+          );
+        }
+        amount -= tax;
+      }
+      if (amount <= 0) return;
+      addCashTransaction(
+        client,
+        account: account,
+        type: cash,
+        date: when,
+        amount: amount,
+        security: withSecurity
+            ? _security(
+                client,
+                ticker: ticker,
+                isin: '',
+                currency: currency,
+                name: instrument,
+              )
+            : null,
+        tax: tax,
+        note: note,
+      );
+    default:
+      throw CsvImportException(
+        'XTB row ${index + 1} has an unsupported type "$type".',
+      );
+  }
+}
+
+class _XtbColumns {
+  const _XtbColumns({
+    required this.instrument,
+    required this.ticker,
+    required this.time,
+    required this.amount,
+    required this.id,
+    required this.comment,
+  });
+
+  final int instrument;
+  final int ticker;
+  final int time;
+  final int amount;
+  final int id;
+  final int comment;
+}
+
+_XtbColumns? _xtbColumns(List<String> header) {
+  const ten = [
+    'Type',
+    'Instrument',
+    'Ticker',
+    'Category',
+    'Time',
+    'Amount',
+    'ID',
+    'Comment',
+    'Product',
+    'Position ID',
+  ];
+  const eight = [
+    'Type',
+    'Ticker',
+    'Instrument',
+    'Time',
+    'Amount',
+    'ID',
+    'Comment',
+    'Product',
+  ];
+  if (_sameHeader(header, ten)) {
+    return const _XtbColumns(
+      instrument: 1,
+      ticker: 2,
+      time: 4,
+      amount: 5,
+      id: 6,
+      comment: 7,
+    );
+  }
+  if (_sameHeader(header, eight)) {
+    return const _XtbColumns(
+      instrument: 2,
+      ticker: 1,
+      time: 3,
+      amount: 4,
+      id: 5,
+      comment: 6,
+    );
+  }
+  return null;
+}
+
+bool _sameHeader(List<String> header, List<String> expected) {
+  if (header.length < expected.length) return false;
+  for (var i = 0; i < expected.length; i++) {
+    if (header[i] != expected[i]) return false;
+  }
+  return header.length == expected.length ||
+      header.skip(expected.length).every((cell) => cell.isEmpty);
+}
+
+String _xtbCell(List<String> row, int index) =>
+    index < 0 || index >= row.length ? '' : row[index].trim();
+
+String _xtbCurrency(Client client, String? name) {
+  final file = name?.split(RegExp(r'[/\\]')).last;
+  final match = file == null
+      ? null
+      : RegExp(
+          r'^([A-Za-z]{3})_.*\.csv$',
+          caseSensitive: false,
+        ).firstMatch(file);
+  if (match != null) return match.group(1)!.toUpperCase();
+  return client.baseCurrency;
+}
+
+DateTime _xtbTime(String raw) {
+  final match = RegExp(
+    r'^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$',
+  ).firstMatch(raw.trim());
+  if (match == null) {
+    throw CsvImportException('Could not read the XTB time "$raw".');
+  }
+  return DateTime.utc(
+    int.parse(match.group(1)!),
+    int.parse(match.group(2)!),
+    int.parse(match.group(3)!),
+    int.parse(match.group(4)!),
+    int.parse(match.group(5)!),
+    int.parse(match.group(6)!),
+  );
 }
