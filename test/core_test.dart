@@ -2103,6 +2103,22 @@ date,USD,CHF
       expect(accountBalance(client.accounts.single), amount, reason: file);
     }
 
+    void expectCash(
+      String file, {
+      required AccountTransactionType type,
+      required int amount,
+      required DateTime date,
+      String currency = 'EUR',
+    }) {
+      final client = load(file);
+      final credit = client.accounts.single.transactions.single;
+      expect(client.accounts.single.currency, currency, reason: file);
+      expect(credit.type, type, reason: file);
+      expect(credit.amount, amount, reason: file);
+      expect(credit.date, date, reason: file);
+      expect(accountBalance(client.accounts.single), amount, reason: file);
+    }
+
     expectTrade(
       'commerzbank_kauf01.txt',
       index: 0,
@@ -2487,6 +2503,48 @@ date,USD,CHF
       fees: 2,
       taxes: 0,
       date: DateTime.utc(2021, 11, 3),
+    );
+    expectTrade(
+      'swissquote_kauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.buy,
+      isin: 'US0378331005',
+      currency: 'USD',
+      name: 'APPLE ORD',
+      shares: 15 * shareFactor,
+      amount: 290060,
+      fees: 85,
+      taxes: 475,
+      date: DateTime.utc(2019, 8, 5),
+    );
+    expectTrade(
+      'swissquote_verkauf01.txt',
+      index: 0,
+      type: PortfolioTransactionType.sell,
+      isin: 'CH0363463438',
+      currency: 'CHF',
+      name: 'IDORSIA N',
+      shares: 322 * shareFactor,
+      amount: 819870,
+      fees: 3085 + 100,
+      taxes: 620,
+      date: DateTime.utc(2018, 2, 5),
+    );
+    expectDividend(
+      'swissquote_dividende01.txt',
+      isin: 'US41753F1093',
+      currency: 'USD',
+      name: 'HARVEST CAPITAL CREDIT ORD',
+      shares: 350 * shareFactor,
+      amount: 1960,
+      taxes: 420 + 420,
+      date: DateTime.utc(2019, 6, 27),
+    );
+    expectCash(
+      'swissquote_zahlung01.txt',
+      type: AccountTransactionType.deposit,
+      amount: 100000,
+      date: DateTime.utc(2022, 10, 27),
     );
   });
 }

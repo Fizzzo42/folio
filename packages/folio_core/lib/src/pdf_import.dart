@@ -20,7 +20,8 @@ class StatementImportException implements Exception {
 /// is accepted by [importBrokerPdf], which pulls those strings out of the
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
-/// Baader Bank, DAB, GENO Broker, Tradegate, and Revolut each have a reader. A statement can
+/// Baader Bank, DAB, GENO Broker, Tradegate, Revolut, and Swissquote
+/// (including Yuh) each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -187,6 +188,7 @@ List<_Booking> _parseStatement(String text) {
     if (text.contains('KONTOAUSZUG')) return _tradeRepublicStatement(text);
     return [_tradeRepublic(text)];
   }
+  if (text.contains('Swissquote Bank')) return _swissquote(text);
   if (text.contains('tradegate.direct')) {
     return _tradegate(text);
   }
@@ -1515,6 +1517,159 @@ Security _statementSecurity(Client client, _Booking booking) {
     wkn: wkn,
     tickerSymbol: booking.ticker,
   );
+}
+
+List<_Booking> _swissquote(String text) {
+  if (RegExp(r'^Zahlungsverkehr - ', multiLine: true).hasMatch(text)) {
+    return [_swissquoteCash(text)];
+  }
+  if (RegExp(r'^Dividende\b', multiLine: true).hasMatch(text) &&
+      !text.contains('Börsentransaktion')) {
+    return [_swissquoteDividend(text)];
+  }
+  if (text.contains('Börsentransaktion') ||
+      text.contains('Stock-Exchange Transaction')) {
+    return [_swissquoteTrade(text)];
+  }
+  throw StatementImportException(
+    'This Swissquote statement is not a trade, a dividend, or a payment.',
+  );
+}
+
+_Booking _swissquoteTrade(String text) {
+  final order = RegExp(
+    r'^(?:Börsentransaktion|Stock-Exchange Transaction): (Kauf|Verkauf|Buy|Sell)\b',
+    multiLine: true,
+  ).firstMatch(text);
+  final named = RegExp(
+    r'^(.+?) ISIN: ([A-Z]{2}[A-Z0-9]{9}[0-9])',
+    multiLine: true,
+  ).firstMatch(text);
+  final row = RegExp(
+    r"^([\d'.]+) [\d'.]+ ([A-Z]{3}) [\d'.]+$",
+    multiLine: true,
+  ).firstMatch(text);
+  final when = RegExp(
+    r'(?:Kaufauftrag|Verkaufsauftrag|buy order|sell order) vom (\d{2})\.(\d{2})\.(\d{4})',
+  ).firstMatch(text);
+  final settled = RegExp(
+    r"^(?:Zu Ihren (?:Lasten|Gunsten)|To your (?:debit|credit)) ([A-Z]{3}) ([\d'.]+)$",
+    multiLine: true,
+  ).firstMatch(text);
+  if (order == null ||
+      named == null ||
+      row == null ||
+      when == null ||
+      settled == null) {
+    throw StatementImportException(
+      'This Swissquote trade is missing the order, the security, or the amount.',
+    );
+  }
+  final side = order.group(1)!;
+  return _Booking(
+    kind: side == 'Verkauf' || side == 'Sell'
+        ? _StatementKind.sell
+        : _StatementKind.buy,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: named.group(1)!.trim(),
+    shares: _swiss(row.group(1)!, shareScale),
+    amount: _swiss(settled.group(2)!, moneyScale),
+    currency: settled.group(1)!,
+    securityCurrency: row.group(2),
+    isin: named.group(2),
+    fees:
+        _swissLines(text, r'^Kommission Swissquote Bank AG [A-Z]{3} ') +
+        _swissLines(text, r'^Börsengebühren [A-Z]{3} '),
+    tax: _swissLines(text, r'^Abgabe \(Eidg\. Stempelsteuer\) [A-Z]{3} '),
+  );
+}
+
+_Booking _swissquoteDividend(String text) {
+  final named = RegExp(
+    r'^(.+?) ISIN: ([A-Z]{2}[A-Z0-9]{9}[0-9])',
+    multiLine: true,
+  ).firstMatch(text);
+  final shares = RegExp(
+    r"^Anzahl ([\d'.]+)$",
+    multiLine: true,
+  ).firstMatch(text);
+  final perShare = RegExp(
+    r"^Dividende [\d'.]+ ([A-Z]{3})$",
+    multiLine: true,
+  ).firstMatch(text);
+  final when = RegExp(
+    r'^Valutadatum (\d{2})\.(\d{2})\.(\d{4})',
+    multiLine: true,
+  ).firstMatch(text);
+  final total = RegExp(
+    r"^Total ([A-Z]{3}) ([\d'.]+)",
+    multiLine: true,
+  ).firstMatch(text);
+  if (named == null || shares == null || when == null || total == null) {
+    throw StatementImportException(
+      'This Swissquote dividend is missing the security, the shares, or the amount.',
+    );
+  }
+  return _Booking(
+    kind: _StatementKind.dividend,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: named.group(1)!.trim(),
+    shares: _swiss(shares.group(1)!, shareScale),
+    amount: _swiss(total.group(2)!, moneyScale),
+    currency: total.group(1)!,
+    securityCurrency: perShare?.group(1),
+    isin: named.group(2),
+    tax:
+        _swissLines(text, r'^Quellensteuer .+ [A-Z]{3} ') +
+        _swissLines(text, r"^Zusätzlicher Steuerrückbehalt [\d'.]+% [A-Z]{3} "),
+  );
+}
+
+_Booking _swissquoteCash(String text) {
+  final kind = RegExp(
+    r'^Zahlungsverkehr - (Gutschrift|Belastung)',
+    multiLine: true,
+  ).firstMatch(text);
+  final when = RegExp(
+    r'^Valutadatum (\d{2})\.(\d{2})\.(\d{4})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final total = RegExp(
+    r"^Total ([A-Z]{3}) ([\d'.]+)$",
+    multiLine: true,
+  ).firstMatch(text);
+  if (kind == null || when == null || total == null) {
+    throw StatementImportException(
+      'This Swissquote payment is missing the date or the amount.',
+    );
+  }
+  return _Booking(
+    kind: kind.group(1) == 'Belastung'
+        ? _StatementKind.removal
+        : _StatementKind.deposit,
+    date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
+    name: '',
+    shares: 0,
+    amount: _swiss(total.group(2)!, moneyScale),
+    currency: total.group(1)!,
+  );
+}
+
+int _swissLines(String text, String prefix) {
+  var total = 0;
+  final pattern = RegExp(
+    '$prefix'
+    r"([\d'.]+)",
+    multiLine: true,
+  );
+  for (final line in pattern.allMatches(text)) {
+    total += _swiss(line.group(1)!, moneyScale);
+  }
+  return total;
+}
+
+int _swiss(String raw, int scale) {
+  return parseScaled(raw.replaceAll("'", '').replaceAll('’', ''), scale);
 }
 
 _Booking _revolutTrade(String text) {
