@@ -2313,6 +2313,11 @@ int _symbolMoney(String raw) {
 }
 
 List<_Booking> _tradegate(String text) {
+  if (RegExp(
+    r'(Einzahlung|Auszahlung) \d{2}\.\d{2}\.\d{4}',
+  ).hasMatch(text)) {
+    return _tradegateCash(text);
+  }
   final body = text.split('Steuerliche Informationen').first;
   if (RegExp(
     r'^(Ertragsgutschrift|Bardividende)$',
@@ -2325,8 +2330,40 @@ List<_Booking> _tradegate(String text) {
     return [_tradegateTrade(body)];
   }
   throw StatementImportException(
-    'This Tradegate statement is not a trade or a dividend.',
+    'This Tradegate statement is not a trade, a dividend, or an account statement.',
   );
+}
+
+List<_Booking> _tradegateCash(String text) {
+  final currency =
+      RegExp(
+        r'^Alter Kontostand per .* ([A-Z]{3})$',
+        multiLine: true,
+      ).firstMatch(text)?.group(1) ??
+      'EUR';
+  final rows = RegExp(
+    r'^(.*) (Einzahlung|Auszahlung) (\d{2})\.(\d{2})\.(\d{4}) -?([\d.,]+)$',
+    multiLine: true,
+  ).allMatches(text);
+  if (rows.isEmpty) {
+    throw StatementImportException(
+      'This Tradegate account statement has no deposit or withdrawal.',
+    );
+  }
+  return [
+    for (final row in rows)
+      _Booking(
+        kind: row.group(2) == 'Auszahlung'
+            ? _StatementKind.removal
+            : _StatementKind.deposit,
+        date: _dmy(row.group(3)!, row.group(4)!, row.group(5)!),
+        name: '',
+        shares: 0,
+        amount: _scaled(row.group(6)!, moneyScale),
+        currency: currency,
+        note: 'Ref.nr. ${row.group(1)!.trim()}',
+      ),
+  ];
 }
 
 _Booking _tradegateTrade(String text) {

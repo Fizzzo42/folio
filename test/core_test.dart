@@ -2151,6 +2151,7 @@ date,USD,CHF
       required int amount,
       required DateTime date,
       String currency = 'EUR',
+      String? note,
     }) {
       final client = load(file);
       final credit = client.accounts.single.transactions.single;
@@ -2158,7 +2159,9 @@ date,USD,CHF
       expect(credit.type, type, reason: file);
       expect(credit.amount, amount, reason: file);
       expect(credit.date, date, reason: file);
-      expect(accountBalance(client.accounts.single), amount, reason: file);
+      if (note != null) expect(credit.note, note, reason: file);
+      final signed = type == AccountTransactionType.removal ? -amount : amount;
+      expect(accountBalance(client.accounts.single), signed, reason: file);
     }
 
     expectTrade(
@@ -2517,6 +2520,20 @@ date,USD,CHF
       taxes: 243 + 13,
       date: DateTime.utc(2024, 6, 26),
       exDate: DateTime.utc(2024, 6, 13),
+    );
+    expectCash(
+      'tradegate_kontoauszug01.txt',
+      type: AccountTransactionType.deposit,
+      amount: 7500,
+      date: DateTime.utc(2024, 12, 9),
+      note: 'Ref.nr. 9668834',
+    );
+    expectCash(
+      'tradegate_kontoauszug02.txt',
+      type: AccountTransactionType.removal,
+      amount: 1072,
+      date: DateTime.utc(2026, 3, 2),
+      note: 'Ref.nr. 38063139',
     );
     expectTrade(
       'revolut_buy01.txt',
