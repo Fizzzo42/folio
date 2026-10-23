@@ -46,6 +46,8 @@ class PortfolioStore {
       alphaVantage: prefs.getString(_alphaVantageKey) ?? '',
       twelveData: prefs.getString(_twelveDataKey) ?? '',
       eod: prefs.getString(_eodKey) ?? '',
+      quandl: prefs.getString(_quandlKey) ?? '',
+      leeway: prefs.getString(_leewayKey) ?? '',
     );
   }
 
@@ -55,12 +57,16 @@ class PortfolioStore {
     await prefs.setString(_alphaVantageKey, keys.alphaVantage.trim());
     await prefs.setString(_twelveDataKey, keys.twelveData.trim());
     await prefs.setString(_eodKey, keys.eod.trim());
+    await prefs.setString(_quandlKey, keys.quandl.trim());
+    await prefs.setString(_leewayKey, keys.leeway.trim());
   }
 
   static const _finnhubKey = 'folio.quote.finnhub';
   static const _alphaVantageKey = 'folio.quote.alphavantage';
   static const _twelveDataKey = 'folio.quote.twelvedata';
   static const _eodKey = 'folio.quote.eod';
+  static const _quandlKey = 'folio.quote.quandl';
+  static const _leewayKey = 'folio.quote.leeway';
 
   Future<void> save(StoredSession session) async {
     final prefs = await SharedPreferences.getInstance();

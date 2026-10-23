@@ -361,6 +361,93 @@ List<Price> parseEodHistorical(String body) {
   return prices;
 }
 
+/// Quandl `dataset_data`. The date column is `Date` or `DATE`. The close
+/// column is `Close` or `Net Asset Value`, unless [closeColumn] names one.
+/// A close of zero is left out. Needs an API key and a dataset code at request time.
+List<Price> parseQuandlDataset(String body, {String? closeColumn}) {
+  final decoded = jsonDecode(body);
+  if (decoded is! Map) return const [];
+  final dataset = decoded['dataset_data'];
+  if (dataset is! Map) return const [];
+  final names = dataset['column_names'];
+  final rows = dataset['data'];
+  if (names is! List || rows is! List) return const [];
+  var dateIndex = -1;
+  var closeIndex = -1;
+  var highIndex = -1;
+  var lowIndex = -1;
+  var volumeIndex = -1;
+  for (var i = 0; i < names.length; i++) {
+    final name = '${names[i]}';
+    if (name == 'Date' || name == 'DATE') dateIndex = i;
+    if (name == 'High') highIndex = i;
+    if (name == 'Low') lowIndex = i;
+    if (name == 'Close' || name == 'Net Asset Value') closeIndex = i;
+    if (name == 'Traded Volume') volumeIndex = i;
+  }
+  final wanted = closeColumn?.trim();
+  if (wanted != null && wanted.isNotEmpty) {
+    for (var i = 0; i < names.length; i++) {
+      if ('${names[i]}' == wanted) {
+        closeIndex = i;
+        break;
+      }
+    }
+  }
+  if (dateIndex < 0 || closeIndex < 0) return const [];
+  final prices = <Price>[];
+  for (final row in rows) {
+    if (row is! List || row.length <= dateIndex || row.length <= closeIndex) {
+      continue;
+    }
+    final date = DateTime.tryParse('${row[dateIndex]}');
+    final close = _positiveClose(row[closeIndex]);
+    if (date == null || close == null) continue;
+    prices.add(
+      Price(
+        date: DateTime.utc(date.year, date.month, date.day),
+        value: close,
+        high: highIndex < 0 || highIndex >= row.length
+            ? null
+            : _positiveClose(row[highIndex]),
+        low: lowIndex < 0 || lowIndex >= row.length
+            ? null
+            : _positiveClose(row[lowIndex]),
+        volume: volumeIndex < 0 || volumeIndex >= row.length
+            ? null
+            : _volume(row[volumeIndex]),
+      ),
+    );
+  }
+  prices.sort((a, b) => a.date.compareTo(b.date));
+  return prices;
+}
+
+/// Leeway historical quotes. Each object has `date` and `close`. A message
+/// object, or a close of zero, is left out. Needs an API key at request time.
+List<Price> parseLeewayQuotes(String body) {
+  final decoded = jsonDecode(body);
+  if (decoded is! List) return const [];
+  final prices = <Price>[];
+  for (final item in decoded) {
+    if (item is! Map) continue;
+    final date = DateTime.tryParse('${item['date'] ?? ''}');
+    final close = _positiveClose(item['close']);
+    if (date == null || close == null) continue;
+    prices.add(
+      Price(
+        date: DateTime.utc(date.year, date.month, date.day),
+        value: close,
+        high: _positiveClose(item['high']),
+        low: _positiveClose(item['low']),
+        volume: _volume(item['volume']),
+      ),
+    );
+  }
+  prices.sort((a, b) => a.date.compareTo(b.date));
+  return prices;
+}
+
 /// A HTML table whose header names a date (or a time) and a close, using the
 /// same column names as Portfolio Performance's generic HTML table feed.
 /// German headers and decimals are accepted. The first table that has both

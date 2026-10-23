@@ -634,6 +634,31 @@ void main() {
     );
     expect(twelve.single.value, parseScaled('46.425', quoteScale));
     expect(parseTwelveDataSeries('{"status":"error","code":401}'), isEmpty);
+    final quandl = parseQuandlDataset(
+      '{"dataset_data":{"column_names":["Date","Open","High","Low","Close","Traded Volume"],"data":[["2024-01-02",1,2,1,46.425,10],["2024-01-03",1,2,1,0,1]]}}',
+    );
+    expect(quandl, hasLength(1));
+    expect(quandl.single.date, DateTime.utc(2024, 1, 2));
+    expect(quandl.single.value, parseScaled('46.425', quoteScale));
+    expect(quandl.single.high, parseScaled('2', quoteScale));
+    final settled = parseQuandlDataset(
+      '{"dataset_data":{"column_names":["Date","Settle"],"data":[["2024-01-04",12.5]]}}',
+      closeColumn: 'Settle',
+    );
+    expect(settled.single.value, parseScaled('12.5', quoteScale));
+    expect(
+      parseQuandlDataset(
+        '{"dataset_data":{"column_names":["Date","Open"],"data":[["2024-01-02",1]]}}',
+      ),
+      isEmpty,
+    );
+    final leeway = parseLeewayQuotes(
+      '[{"date":"2024-01-02","open":1,"high":47,"low":46,"close":46.425,"adjusted_close":40,"volume":10}]',
+    );
+    expect(leeway.single.date, DateTime.utc(2024, 1, 2));
+    expect(leeway.single.value, parseScaled('46.425', quoteScale));
+    expect(leeway.single.high, parseScaled('47', quoteScale));
+    expect(parseLeewayQuotes('{"msg":"No quotes found for FOO.XETRA"}'), isEmpty);
     final eod = parseEodHistorical(
       '[{"date":"2024-01-02","close":46.425,"high":47,"low":46,"volume":10}]',
     );

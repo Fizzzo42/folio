@@ -19,26 +19,34 @@ class QuoteKeys {
     this.alphaVantage = '',
     this.twelveData = '',
     this.eod = '',
+    this.quandl = '',
+    this.leeway = '',
   });
 
   final String finnhub;
   final String alphaVantage;
   final String twelveData;
   final String eod;
+  final String quandl;
+  final String leeway;
 
   bool get hasFinnhub => finnhub.trim().isNotEmpty;
   bool get hasAlphaVantage => alphaVantage.trim().isNotEmpty;
   bool get hasTwelveData => twelveData.trim().isNotEmpty;
   bool get hasEod => eod.trim().isNotEmpty;
+  bool get hasQuandl => quandl.trim().isNotEmpty;
+  bool get hasLeeway => leeway.trim().isNotEmpty;
 }
 
 /// Tries the security's own feed when it is Kraken, Binance, Eurostat HICP
 /// (`EUROSTATHICP`), an HTML table (`GENERIC_HTML_TABLE`), Twelve Data, or
-/// EOD Historical Data (`EODHISTORICALDATA`), then Yahoo Finance, Stooq, and
-/// CoinGecko for a known crypto ticker. A ticker with a slash is also asked of
-/// Kraken, and a ticker ending in USDT, USDC, or BUSD is asked of Binance.
-/// Twelve Data, EOD, Finnhub, and Alpha Vantage run only when [keys] holds a
-/// token. Returns null when no source answers with a close.
+/// EOD Historical Data (`EODHISTORICALDATA`), Quandl (`QUANDL-DATASETS`), or
+/// Leeway (`LEEWAY`), then Yahoo Finance, Stooq, and CoinGecko for a known
+/// crypto ticker. A ticker with a slash is also asked of Kraken, and a ticker
+/// ending in USDT, USDC, or BUSD is asked of Binance. Twelve Data, EOD,
+/// Finnhub, Alpha Vantage, Quandl, and Leeway run only when [keys] holds a
+/// token. Quandl also needs a `QUANDLCODE` feed property on the security.
+/// Returns null when no source answers with a close.
 Future<QuoteFetch?> fetchQuotes(
   http.Client client,
   Security security, {
@@ -75,6 +83,25 @@ Future<QuoteFetch?> fetchQuotes(
       keys.hasEod) {
     final prices = await _eod(client, ticker, keys.eod.trim());
     if (prices.isNotEmpty) return QuoteFetch(prices, 'EODHISTORICALDATA');
+  }
+  if (feed == 'QUANDL-DATASETS' && keys.hasQuandl) {
+    final code = _feedProperty(security, 'QUANDLCODE');
+    if (code != null && code.isNotEmpty) {
+      final prices = await _quandl(
+        client,
+        code,
+        keys.quandl.trim(),
+        _feedProperty(security, 'QUANDLCLOSE'),
+      );
+      if (prices.isNotEmpty) return QuoteFetch(prices, 'QUANDL-DATASETS');
+    }
+  }
+  if (ticker != null &&
+      ticker.isNotEmpty &&
+      feed == 'LEEWAY' &&
+      keys.hasLeeway) {
+    final prices = await _leeway(client, ticker, keys.leeway.trim());
+    if (prices.isNotEmpty) return QuoteFetch(prices, 'LEEWAY');
   }
   for (final symbol in yahooSymbols(security)) {
     final prices = await _yahoo(client, symbol);
@@ -323,6 +350,59 @@ Future<List<Price>> _twelveData(
         .timeout(const Duration(seconds: 20));
     if (response.statusCode != 200) return const [];
     return parseTwelveDataSeries(response.body);
+  } catch (_) {
+    return const [];
+  }
+}
+
+String? _feedProperty(Security security, String name) {
+  for (final property in security.properties) {
+    if (property.type.toUpperCase() == 'FEED' && property.name == name) {
+      return property.value.trim();
+    }
+  }
+  return null;
+}
+
+Future<List<Price>> _quandl(
+  http.Client client,
+  String code,
+  String token,
+  String? closeColumn,
+) async {
+  try {
+    final uri = Uri.https('www.quandl.com', '/api/v3/datasets/$code/data.json', {
+      'api_key': token,
+    });
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseQuandlDataset(response.body, closeColumn: closeColumn);
+  } catch (_) {
+    return const [];
+  }
+}
+
+Future<List<Price>> _leeway(
+  http.Client client,
+  String ticker,
+  String token,
+) async {
+  try {
+    final from = DateTime.now().toUtc().subtract(const Duration(days: 3650));
+    final start =
+        '${from.year.toString().padLeft(4, '0')}-${from.month.toString().padLeft(2, '0')}-${from.day.toString().padLeft(2, '0')}';
+    final uri = Uri.https(
+      'api.leeway.tech',
+      '/api/v1/public/historicalquotes/${ticker.trim().toUpperCase()}',
+      {'apitoken': token, 'from': start},
+    );
+    final response = await client
+        .get(uri, headers: _headers)
+        .timeout(const Duration(seconds: 20));
+    if (response.statusCode != 200) return const [];
+    return parseLeewayQuotes(response.body);
   } catch (_) {
     return const [];
   }

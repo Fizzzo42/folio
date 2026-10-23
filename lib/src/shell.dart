@@ -500,6 +500,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     final alpha = TextEditingController(text: current.alphaVantage);
     final twelve = TextEditingController(text: current.twelveData);
     final eod = TextEditingController(text: current.eod);
+    final quandl = TextEditingController(text: current.quandl);
+    final leeway = TextEditingController(text: current.leeway);
     final saved = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -511,7 +513,7 @@ class _FolioShellState extends ConsumerState<FolioShell> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(
-                  'Yahoo, Stooq, CoinGecko, Kraken, Binance, and Eurostat need no key. An HTML feed uses the address stored on the security. Twelve Data, EOD Historical Data, Finnhub, and Alpha Vantage are used only after a key is saved here. The keys stay on this device.',
+                  'Yahoo, Stooq, CoinGecko, Kraken, Binance, and Eurostat need no key. An HTML feed uses the address stored on the security. Twelve Data, EOD Historical Data, Finnhub, Alpha Vantage, Quandl, and Leeway are used only after a key is saved here. Quandl also needs a QUANDLCODE property on the security. The keys stay on this device.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
                 const SizedBox(height: 12),
@@ -542,6 +544,16 @@ class _FolioShellState extends ConsumerState<FolioShell> {
                     labelText: 'EOD Historical Data API key',
                   ),
                 ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: quandl,
+                  decoration: const InputDecoration(labelText: 'Quandl API key'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: leeway,
+                  decoration: const InputDecoration(labelText: 'Leeway API key'),
+                ),
               ],
             ),
           ),
@@ -565,6 +577,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
           alphaVantage: alpha.text,
           twelveData: twelve.text,
           eod: eod.text,
+          quandl: quandl.text,
+          leeway: leeway.text,
         ),
       );
       _toast('Saved the quote source keys on this device.');
@@ -573,6 +587,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     twelve.dispose();
     eod.dispose();
     alpha.dispose();
+    quandl.dispose();
+    leeway.dispose();
   }
 
   Future<void> _refreshQuotes() async {
