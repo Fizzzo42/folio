@@ -198,8 +198,11 @@ List<_Booking> _parseStatement(String text) {
   if (text.contains('www.degiro.de') || text.contains('flatexDEGIRO')) {
     return _degiro(text);
   }
-  if (text.contains('Saxo Bank') && text.contains('Trade details')) {
-    return [_saxoTrade(text)];
+  if (text.contains('Saxo Bank')) {
+    if (text.contains('Cash Transfer Detail Report')) {
+      return [_saxoCashTransfer(text)];
+    }
+    if (text.contains('Trade details')) return [_saxoTrade(text)];
   }
   if (text.contains('neon Switzerland AG')) return _neon(text);
   if (text.contains('UBS Switzerland AG')) return _ubs(text);
@@ -1839,6 +1842,41 @@ int _saxoForex(int cents, String rate) {
     BigInt.from(cents) * BigInt.from(10).pow(scale),
     unscaled,
   ).toInt();
+}
+
+_Booking _saxoCashTransfer(String text) {
+  final row = RegExp(
+    r"^(Einlage|Deposit|Withdrawal) (\d+) \d{2}-[A-Za-z]+-\d{4} (\d{2})-([A-Za-z]+)-(\d{4}) .* -?([\d.,']+)$",
+    multiLine: true,
+  ).firstMatch(text);
+  if (row == null) {
+    throw StatementImportException(
+      'This Saxo cash transfer is missing the amount.',
+    );
+  }
+  final currency = RegExp(
+    r'(?:Währung|Currency): ([A-Z]{3})',
+  ).firstMatch(text.substring(row.end));
+  if (currency == null) {
+    throw StatementImportException(
+      'This Saxo cash transfer is missing the currency.',
+    );
+  }
+  return _Booking(
+    kind: row.group(1) == 'Withdrawal'
+        ? _StatementKind.removal
+        : _StatementKind.deposit,
+    date: DateTime.utc(
+      int.parse(row.group(5)!),
+      _saxoMonth(row.group(4)!),
+      int.parse(row.group(3)!),
+    ),
+    name: '',
+    shares: 0,
+    amount: _scaled(row.group(6)!, moneyScale),
+    currency: currency.group(1)!,
+    note: row.group(2),
+  );
 }
 
 int _saxoMonth(String raw) {

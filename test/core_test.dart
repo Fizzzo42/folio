@@ -2938,6 +2938,66 @@ date,USD,CHF
       forex: 220069,
       note: 'Order-ID 5555555555 | Trade-ID 6666666666',
     );
+
+    void expectSaxoCash(
+      String file, {
+      required AccountTransactionType type,
+      required int amount,
+      required String currency,
+      required DateTime date,
+      required String note,
+    }) {
+      final client = load(file);
+      final credit = client.accounts.single.transactions.single;
+      expect(client.accounts.single.currency, currency, reason: file);
+      expect(credit.type, type, reason: file);
+      expect(credit.amount, amount, reason: file);
+      expect(credit.date, date, reason: file);
+      expect(credit.note, note, reason: file);
+      final signed = type == AccountTransactionType.removal ? -amount : amount;
+      expect(accountBalance(client.accounts.single), signed, reason: file);
+    }
+
+    expectSaxoCash(
+      'saxo_cashtransfer01.txt',
+      type: AccountTransactionType.deposit,
+      amount: 460000,
+      currency: 'CHF',
+      date: DateTime.utc(2024, 11, 28),
+      note: '39482097030',
+    );
+    expectSaxoCash(
+      'saxo_cashtransfer02.txt',
+      type: AccountTransactionType.deposit,
+      amount: 1000,
+      currency: 'EUR',
+      date: DateTime.utc(2025, 6, 20),
+      note: '45108148786',
+    );
+    expectSaxoCash(
+      'saxo_cashtransfer03.txt',
+      type: AccountTransactionType.deposit,
+      amount: 8520765,
+      currency: 'PLN',
+      date: DateTime.utc(2025, 6, 16),
+      note: '44951434298',
+    );
+    expectSaxoCash(
+      'saxo_cashtransfer04.txt',
+      type: AccountTransactionType.removal,
+      amount: 300000,
+      currency: 'EUR',
+      date: DateTime.utc(2025, 8, 18),
+      note: '46769031349',
+    );
+    expectSaxoCash(
+      'saxo_cashtransfer05.txt',
+      type: AccountTransactionType.deposit,
+      amount: 100000,
+      currency: 'CHF',
+      date: DateTime.utc(2025, 12, 31),
+      note: '50893905564',
+    );
   });
 }
 
