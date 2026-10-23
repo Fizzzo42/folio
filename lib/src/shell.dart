@@ -235,6 +235,34 @@ class _FolioShellState extends ConsumerState<FolioShell> {
 
   Future<void> _importStatement() async {
     if (_busy) return;
+    final proceed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Import statement'),
+        content: const SizedBox(
+          width: 480,
+          child: Text(
+            'Choose a PDF with a text layer, or the extracted text. '
+            'Folio reads Comdirect, Trade Republic, Scalable Capital, ING, '
+            'DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, '
+            'onvista, Baader Bank, DAB, GENO Broker, Tradegate, Revolut, '
+            'Swissquote and Yuh, PostFinance, UBS, neon, and DEGIRO. '
+            'A scanned page with no text is left unread.',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Choose file'),
+          ),
+        ],
+      ),
+    );
+    if (proceed != true || !mounted) return;
     try {
       final picked = await FilePicker.platform.pickFiles(
         withData: true,

@@ -150,4 +150,25 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('import statement names the brokers it can read', (tester) async {
+    await launch(tester, const Size(1280, 900));
+
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Import statement'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Import statement'), findsWidgets);
+    expect(find.textContaining('Swissquote and Yuh'), findsOneWidget);
+    expect(find.textContaining('PostFinance'), findsOneWidget);
+    expect(find.textContaining('UBS'), findsOneWidget);
+    expect(find.textContaining('neon'), findsOneWidget);
+    expect(find.textContaining('DEGIRO'), findsOneWidget);
+    expect(find.text('Choose file'), findsOneWidget);
+
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('Choose file'), findsNothing);
+  });
 }
