@@ -1585,6 +1585,8 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
         String? wkn,
         String securityCurrency = 'EUR',
         DateTime? exDate,
+        int? gross,
+        int? forex,
       }) {
         load(file, (client) {
           final security = client.securities.single;
@@ -1599,6 +1601,15 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
           expect(credit.date, date, reason: file);
           expect(credit.exDate, exDate, reason: file);
           expect(credit.unitSum(UnitType.tax), taxes, reason: file);
+          if (gross != null) {
+            final unit = credit.units
+                .where((item) => item.type == UnitType.grossValue)
+                .single;
+            expect(unit.amount, gross, reason: file);
+            expect(unit.currency, credit.currency, reason: file);
+            expect(unit.forexCurrency, securityCurrency, reason: file);
+            expect(unit.forexAmount, forex, reason: file);
+          }
           expect(accountBalance(client.accounts.single), amount, reason: file);
         });
       }
@@ -1623,6 +1634,8 @@ Verrechnung über Konto            Valuta       Zu Ihren Gunsten
         securityCurrency: 'USD',
         date: DateTime.utc(2019, 9, 25),
         exDate: DateTime.utc(2019, 9, 12),
+        gross: 511,
+        forex: 563,
       );
       expectSale(
         'scalable_verkauf01.txt',
@@ -2520,6 +2533,52 @@ date,USD,CHF
       taxes: 243 + 13,
       date: DateTime.utc(2024, 6, 26),
       exDate: DateTime.utc(2024, 6, 13),
+      note: 'Order-/Ref.nr. 9876543',
+    );
+    expectDividend(
+      'tradegate_dividende02.txt',
+      isin: 'IE00BZ163L38',
+      wkn: 'A143JQ',
+      name: 'Vang.USD Em.Mkts Gov.Bd U.ETF Registered Shares USD Dis.oN',
+      currency: 'USD',
+      shares: 59 * shareFactor,
+      amount: 721,
+      taxes: 245 + 13,
+      date: DateTime.utc(2024, 9, 25),
+      exDate: DateTime.utc(2024, 9, 12),
+      note: 'Order-/Ref.nr. 9876543',
+      gross: 979,
+      forex: 1096,
+    );
+    expectDividend(
+      'tradegate_dividende03.txt',
+      isin: 'IE000S9YS762',
+      wkn: 'A3D7VW',
+      name: 'Linde plc Registered Shares EO -,001',
+      currency: 'USD',
+      shares: 3 * shareFactor,
+      amount: 281,
+      taxes: 95 + 5,
+      date: DateTime.utc(2025, 9, 18),
+      exDate: DateTime.utc(2025, 9, 4),
+      note: 'Order-/Ref.nr. 35894402',
+      gross: 381,
+      forex: 450,
+    );
+    expectDividend(
+      'tradegate_dividende05.txt',
+      isin: 'US0382221051',
+      wkn: '865177',
+      name: 'Applied Materials Inc. Registered Shares o.N.',
+      currency: 'USD',
+      shares: 6 * shareFactor,
+      amount: 187,
+      taxes: 33,
+      date: DateTime.utc(2025, 3, 13),
+      exDate: DateTime.utc(2025, 2, 20),
+      note: 'Order-/Ref.nr. 35894402',
+      gross: 220,
+      forex: 240,
     );
     expectCash(
       'tradegate_kontoauszug01.txt',
@@ -2598,6 +2657,21 @@ date,USD,CHF
       amount: 1960,
       taxes: 420 + 420,
       date: DateTime.utc(2019, 6, 27),
+      note: 'Referenz: 32484929',
+    );
+    expectDividend(
+      'swissquote_dividende12.txt',
+      isin: 'SE0015811955',
+      wkn: '111465893',
+      currency: 'SEK',
+      name: 'INVESTOR ORD',
+      shares: 175 * shareFactor,
+      amount: 3887,
+      taxes: 1666,
+      date: DateTime.utc(2025, 5, 14),
+      note: 'Referenz: 847092627',
+      gross: 5553,
+      forex: 65625,
     );
     expectCash(
       'swissquote_zahlung01.txt',

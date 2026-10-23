@@ -293,6 +293,12 @@ _Booking _tradeRepublicIncome(String text, RegExpMatch? position) {
       'This Trade Republic statement is missing the distribution or the total.',
     );
   }
+  final tax = _sumLabeled(text, const [
+    'Kapitalertragssteuer',
+    'Solidaritätszuschlag',
+    'Kirchensteuer',
+  ]);
+  final amount = _money(total.group(1)!).abs();
   return _Booking(
     kind: _StatementKind.dividend,
     date: _dmy(valuta.group(1)!, valuta.group(2)!, valuta.group(3)!),
@@ -301,13 +307,35 @@ _Booking _tradeRepublicIncome(String text, RegExpMatch? position) {
     isin: _isin(text),
     securityCurrency: position.group(3),
     shares: _scaled(position.group(2)!, shareScale),
-    amount: _money(total.group(1)!).abs(),
+    amount: amount,
     currency: 'EUR',
-    tax: _sumLabeled(text, const [
-      'Kapitalertragssteuer',
-      'Solidaritätszuschlag',
-      'Kirchensteuer',
-    ]),
+    tax: tax,
+    gross: _tradeRepublicDividendGross(text, amount + tax),
+  );
+}
+
+TransactionUnit? _tradeRepublicDividendGross(String text, int expected) {
+  final foreign = RegExp(
+    r'^(?:Zwischensumme|GESAMT|TOTALE|TOTAL|Sub Total) ([\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final rate = RegExp(
+    r'^(?:Zwischensumme|Subtotale|Subtotal|Sous-total|Sub Total) ([\d.,]+) ([A-Z]{3})/([A-Z]{3}) ([\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (foreign == null || rate == null) return null;
+  final base = rate.group(2)!;
+  final term = rate.group(3)!;
+  if (foreign.group(2) != term || rate.group(5) != base || base == term) {
+    return null;
+  }
+  return TransactionUnit(
+    type: UnitType.grossValue,
+    currency: base,
+    amount: expected,
+    forexCurrency: term,
+    forexAmount: _money(foreign.group(1)!),
+    exchangeRate: rate.group(1)!.replaceAll('.', '').replaceAll(',', '.'),
   );
 }
 
@@ -2081,6 +2109,32 @@ _Booking _ubsDividend(String text) {
 }
 
 int _multiplyRateHalfEven(int cents, String rate) {
+  final parsed = _exchangeRate(rate);
+  return divideHalfEvenBig(
+    BigInt.from(cents) * parsed.$1,
+    BigInt.from(10).pow(parsed.$2),
+  ).toInt();
+}
+
+/// `round(cents * rate)` half-up, matching a conversion into the term currency.
+int _multiplyRateHalfUp(int cents, String rate) {
+  final parsed = _exchangeRate(rate);
+  return divideHalfUpBig(
+    BigInt.from(cents) * parsed.$1,
+    BigInt.from(10).pow(parsed.$2),
+  ).toInt();
+}
+
+/// `round(cents / rate)` half-up, matching a conversion into the base currency.
+int _divideRateHalfUp(int cents, String rate) {
+  final parsed = _exchangeRate(rate);
+  return divideHalfUpBig(
+    BigInt.from(cents) * BigInt.from(10).pow(parsed.$2),
+    parsed.$1,
+  ).toInt();
+}
+
+(BigInt, int) _exchangeRate(String rate) {
   var text = rate.trim();
   if (text.contains(',')) {
     text = text.replaceAll('.', '').replaceAll(',', '.');
@@ -2095,10 +2149,7 @@ int _multiplyRateHalfEven(int cents, String rate) {
   if (unscaled == BigInt.zero) {
     throw StatementImportException('This exchange rate is zero.');
   }
-  return divideHalfEvenBig(
-    BigInt.from(cents) * unscaled,
-    BigInt.from(10).pow(scale),
-  ).toInt();
+  return (unscaled, scale);
 }
 
 List<_Booking> _swissquote(String text) {
@@ -2182,8 +2233,17 @@ _Booking _swissquoteDividend(String text) {
     r"^Anzahl ([\d'.]+)$",
     multiLine: true,
   ).firstMatch(text);
-  final perShare = RegExp(
-    r"^Dividende [\d'.]+ ([A-Z]{3})$",
+  final perShare =
+      RegExp(
+        r"^Dividende [\d'.]+ ([A-Z]{3})$",
+        multiLine: true,
+      ).firstMatch(text) ??
+      RegExp(
+        r'^Dividende pro Aktie ([A-Z]{3}) ',
+        multiLine: true,
+      ).firstMatch(text);
+  final wkn = RegExp(
+    r'^NKN: ([A-Z0-9]{5,9})$',
     multiLine: true,
   ).firstMatch(text);
   final when = RegExp(
@@ -2203,18 +2263,104 @@ _Booking _swissquoteDividend(String text) {
       'This Swissquote dividend is missing the security, the shares, or the amount.',
     );
   }
+  final settlement = total.group(1)!;
+  final credit = _swiss(total.group(2)!, moneyScale);
+  final tax = _swissquoteDividendTax(text, settlement);
   return _Booking(
     kind: _StatementKind.dividend,
     date: _dmy(when.group(1)!, when.group(2)!, when.group(3)!),
     name: name,
     shares: _swiss(shares.group(1)!, shareScale),
-    amount: _swiss(total.group(2)!, moneyScale),
-    currency: total.group(1)!,
+    amount: credit,
+    currency: settlement,
     securityCurrency: perShare?.group(1),
     isin: isin,
-    tax:
-        _swissLines(text, r'^Quellensteuer .+ [A-Z]{3} ') +
-        _swissLines(text, r"^Zusätzlicher Steuerrückbehalt [\d'.]+% [A-Z]{3} "),
+    wkn: wkn?.group(1),
+    tax: tax,
+    gross: _swissquoteDividendGross(
+      text,
+      settlement: settlement,
+      securityCurrency: perShare?.group(1),
+      expected: credit + tax,
+    ),
+    note: RegExp(
+      r'(Referenz: \S+)',
+    ).firstMatch(text)?.group(1),
+  );
+}
+
+int _swissquoteDividendTax(String text, String settlement) {
+  final rate = RegExp(
+    r'^Wechselkurs ([\d.,]+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  final foreign = RegExp(
+    r'^Betrag ([A-Z]{3}) ',
+    multiLine: true,
+  ).firstMatch(text)?.group(1);
+  int take(String currency, int cents) {
+    if (currency == settlement || rate == null || foreign != currency) {
+      return cents;
+    }
+    return _multiplyRateHalfUp(cents, rate.group(1)!);
+  }
+
+  var total = 0;
+  void add(RegExp pattern) {
+    for (final line in pattern.allMatches(text)) {
+      total += take(line.group(1)!, _swiss(line.group(2)!, moneyScale));
+    }
+  }
+
+  add(
+    RegExp(
+      r"^Quellensteuer [\d'.]+% \([^)]*\) ([A-Z]{3}) ([\d'.]+)",
+      multiLine: true,
+    ),
+  );
+  add(
+    RegExp(
+      r"^Zusätzlicher Steuerrückbehalt [\d'.]+% ([A-Z]{3}) ([\d'.]+)",
+      multiLine: true,
+    ),
+  );
+  add(
+    RegExp(
+      r"^Verrechnungssteuer [\d'.]+% \([^)]*\) ([A-Z]{3}) ([\d'.]+)",
+      multiLine: true,
+    ),
+  );
+  return total;
+}
+
+TransactionUnit? _swissquoteDividendGross(
+  String text, {
+  required String settlement,
+  required String? securityCurrency,
+  required int expected,
+}) {
+  final betrag = RegExp(
+    r"^Betrag ([A-Z]{3}) ([\d'.]+)$",
+    multiLine: true,
+  ).firstMatch(text);
+  final rate = RegExp(
+    r'^Wechselkurs ([\d.,]+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (betrag == null ||
+      rate == null ||
+      securityCurrency == null ||
+      securityCurrency == settlement ||
+      betrag.group(1) != securityCurrency) {
+    return null;
+  }
+  return TransactionUnit(
+    type: UnitType.grossValue,
+    currency: settlement,
+    amount: expected,
+    forexCurrency: securityCurrency,
+    forexAmount: _swiss(betrag.group(2)!, moneyScale),
+    exchangeRate: rate.group(1)!.replaceAll(',', '.'),
   );
 }
 
@@ -2358,7 +2504,7 @@ List<_Booking> _tradegate(String text) {
   }
   final body = text.split('Steuerliche Informationen').first;
   if (RegExp(
-    r'^(Ertragsgutschrift|Bardividende)$',
+    r'^(Ertragsgutschrift|Bardividende)( Netto)?$',
     multiLine: true,
   ).hasMatch(body)) {
     return [_tradegateDividend(body)];
@@ -2494,19 +2640,82 @@ _Booking _tradegateDividend(String text) {
       'This Tradegate dividend is missing the security, the shares, or the amount.',
     );
   }
+  final settlement = amount.group(2)!;
+  final credit = _money(amount.group(1)!);
+  final rate = RegExp(
+    r'^Devisenkurs ([\d.,]+) ([A-Z]{3})/([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final tax = _tradegateDividendTax(
+    text,
+    settlement: settlement,
+    rate: rate?.group(1),
+    base: rate?.group(2),
+    term: rate?.group(3),
+  );
+  final fxGross = RegExp(
+    r'^Bruttobetrag ([\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(text);
+  final securityCurrency = perShare?.group(1);
+  TransactionUnit? gross;
+  if (rate != null &&
+      fxGross != null &&
+      securityCurrency != null &&
+      securityCurrency != settlement &&
+      fxGross.group(2) == securityCurrency) {
+    gross = TransactionUnit(
+      type: UnitType.grossValue,
+      currency: settlement,
+      amount: credit + tax,
+      forexCurrency: securityCurrency,
+      forexAmount: _money(fxGross.group(1)!),
+      exchangeRate: rate.group(1)!.replaceAll('.', '').replaceAll(',', '.'),
+    );
+  }
   return _Booking(
     kind: _StatementKind.dividend,
     date: _dmy(valuta.group(1)!, valuta.group(2)!, valuta.group(3)!),
     name: name.group(1)!.trim(),
     shares: _scaled(shares.group(1)!, shareScale),
-    amount: _money(amount.group(1)!),
-    currency: amount.group(2)!,
-    securityCurrency: perShare?.group(1),
+    amount: credit,
+    currency: settlement,
+    securityCurrency: securityCurrency,
     isin: isin?.group(1),
     wkn: wkn?.group(1),
     exDate: ex == null ? null : _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!),
-    tax: _tradegateSum(text, r'^Abgeführt(?:e|er) .+ (-?[\d.,]+) [A-Z]{3}$'),
+    tax: tax,
+    gross: gross,
+    note: RegExp(r'(Order-/Ref\.nr\. \S+)').firstMatch(text)?.group(1),
   );
+}
+
+int _tradegateDividendTax(
+  String text, {
+  required String settlement,
+  required String? rate,
+  required String? base,
+  required String? term,
+}) {
+  var total = 0;
+  final lines = RegExp(
+    r'^Abgeführt(?:e|er) .+ (-?[\d.,]+) ([A-Z]{3})$',
+    multiLine: true,
+  );
+  for (final line in lines.allMatches(text)) {
+    final cents = _money(line.group(1)!).abs();
+    final currency = line.group(2)!;
+    if (currency == settlement || rate == null) {
+      total += cents;
+    } else if (base == settlement && term == currency) {
+      total += _divideRateHalfUp(cents, rate);
+    } else if (term == settlement && base == currency) {
+      total += _multiplyRateHalfUp(cents, rate);
+    } else {
+      total += cents;
+    }
+  }
+  return total;
 }
 
 int _tradegateSum(String text, String pattern) {
