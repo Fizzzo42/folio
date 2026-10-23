@@ -82,7 +82,7 @@ void importBrokerCsv(
     );
     return;
   }
-  final preset = _matchPreset(body);
+  final preset = _matchPreset(body) ?? _matchHeaderless(body);
   if (preset != null) {
     _importPreset(client, body, preset);
     return;
@@ -2033,6 +2033,61 @@ _CsvPreset? _matchPreset(String csv) {
   return score >= 3 ? best : null;
 }
 
+/// A headerless preset matches only after every headed preset has been
+/// rejected. Every data row must have exactly that many columns, and every
+/// date cell must parse. Two fitting presets match nothing.
+_CsvPreset? _matchHeaderless(String csv) {
+  _CsvPreset? found;
+  for (final preset in _presets()) {
+    if (preset.header || preset.delimiter.isEmpty) continue;
+    if (!_headerlessFits(csv, preset)) continue;
+    if (found != null) return null;
+    found = preset;
+  }
+  return found;
+}
+
+bool _headerlessFits(String csv, _CsvPreset preset) {
+  final rows = _rows(csv, preset.delimiter);
+  if (rows.length <= preset.skipLines) return false;
+  final fields = <String, int>{};
+  for (var i = 0; i < preset.columns.length; i++) {
+    final field = preset.columns[i].field;
+    if (field != null && !fields.containsKey(field)) fields[field] = i;
+  }
+  final dateIndex = fields['date'];
+  if (dateIndex == null) return false;
+  var data = 0;
+  for (final row in rows.skip(preset.skipLines)) {
+    if (row.every((cell) => cell.trim().isEmpty)) continue;
+    data++;
+    if (row.length != preset.columns.length) return false;
+    if (!_presetDateFits(
+      row[dateIndex],
+      preset.columns[dateIndex].format,
+    )) {
+      return false;
+    }
+    final quoteIndex = fields['date-quote'];
+    if (quoteIndex != null &&
+        quoteIndex < row.length &&
+        row[quoteIndex].trim().isNotEmpty &&
+        !_presetDateFits(row[quoteIndex], preset.columns[quoteIndex].format)) {
+      return false;
+    }
+  }
+  return data > 0;
+}
+
+bool _presetDateFits(String raw, String? format) {
+  try {
+    _presetDate(raw, format);
+    return true;
+  } on CsvImportException {
+    return false;
+  }
+}
+
 void _importPreset(Client client, String csv, _CsvPreset preset) {
   final rows = _rows(csv, preset.delimiter);
   final start = preset.skipLines + (preset.header ? 1 : 0);
@@ -2127,6 +2182,10 @@ String _presetType(
   if (preset.target == 'portfolio') return 'BUY';
   final index = fields['type'];
   if (index == null) {
+    if (preset.target == 'account-transaction') {
+      final value = _presetCell(row, fields, 'value').trim();
+      return value.startsWith('-') ? 'REMOVAL' : 'DEPOSIT';
+    }
     throw CsvImportException('This preset has no transaction type.');
   }
   final raw = index < row.length ? row[index].trim() : '';

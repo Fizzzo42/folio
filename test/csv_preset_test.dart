@@ -111,4 +111,38 @@ void main() {
     expect(buy.amount, 10000);
     expect(buy.date, DateTime.utc(2020, 3, 2));
   });
+
+  test('headerless presets match by column count and a signed amount', () {
+    final watchlist = Client();
+    importBrokerCsv(
+      watchlist,
+      'ignored header\n'
+      '10,00;12,50;1.250,00;15.03.2024;SAP SE;100;0;0;120,00;0;0;10:00;15.03.2024;716460;XETRA;EUR;extra\n',
+    );
+    final security = watchlist.securities.single;
+    expect(security.name, 'SAP SE');
+    expect(security.wkn, '716460');
+    final buy = watchlist.portfolios.single.transactions.single;
+    expect(buy.type, PortfolioTransactionType.buy);
+    expect(buy.shares, 10 * shareFactor);
+    expect(buy.amount, 125000);
+    expect(buy.date, DateTime.utc(2024, 3, 15));
+
+    final bank = Client();
+    importBrokerCsv(
+      bank,
+      '02.04.2024;Gehalt;2.500,00\n'
+      '03.04.2024;Miete;-800,00\n',
+    );
+    final cash = bank.accounts.single.transactions;
+    expect(cash, hasLength(2));
+    expect(cash[0].type, AccountTransactionType.deposit);
+    expect(cash[0].amount, 250000);
+    expect(cash[0].date, DateTime.utc(2024, 4, 2));
+    expect(cash[0].note, 'Gehalt');
+    expect(cash[1].type, AccountTransactionType.removal);
+    expect(cash[1].amount, 80000);
+    expect(cash[1].date, DateTime.utc(2024, 4, 3));
+    expect(cash[1].note, 'Miete');
+  });
 }
