@@ -21,7 +21,7 @@ class StatementImportException implements Exception {
 /// page content first. Comdirect, Trade Republic, Scalable Capital, ING,
 /// DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, onvista,
 /// Baader Bank, DAB, GENO Broker, Tradegate, Revolut, and Swissquote
-/// (including Yuh), PostFinance, UBS, neon, and DEGIRO each have a reader. A statement can
+/// (including Yuh), PostFinance, UBS, neon, DEGIRO, and Saxo each have a reader. A statement can
 /// book more than one trade. Scanned pages with no text are left unread.
 /// Statement text may be UTF-8 or the Latin-1 used by older PDFBox dumps.
 String decodeStatementText(List<int> bytes) {
@@ -121,14 +121,14 @@ void _book(Client client, _Booking booking) {
     );
     return;
   }
-  if (held.currency != account.currency) {
-    throw StatementImportException(
-      '${held.label} is in ${held.currency}, and this statement settles in ${account.currency}.',
-    );
-  }
   if (booking.shares <= 0) {
     throw StatementImportException(
       'The statement does not say how many shares were traded.',
+    );
+  }
+  if (held.currency != account.currency && booking.gross == null) {
+    throw StatementImportException(
+      '${held.label} is in ${held.currency}, and this statement settles in ${account.currency}.',
     );
   }
   addTrade(
@@ -144,7 +144,8 @@ void _book(Client client, _Booking booking) {
     amount: booking.amount,
     fees: booking.fees,
     taxes: booking.tax,
-    note: 'Imported statement',
+    note: booking.note ?? 'Imported statement',
+    gross: booking.gross,
     enforceHoldings: false,
   );
 }
@@ -164,6 +165,8 @@ class _Booking {
     this.exDate,
     this.fees = 0,
     this.tax = 0,
+    this.note,
+    this.gross,
   });
 
   final _StatementKind kind;
@@ -179,6 +182,8 @@ class _Booking {
   final DateTime? exDate;
   final int fees;
   final int tax;
+  final String? note;
+  final TransactionUnit? gross;
 
   String get securityCurrencyOrSettlement => securityCurrency ?? currency;
 }
@@ -190,6 +195,9 @@ List<_Booking> _parseStatement(String text) {
   }
   if (text.contains('www.degiro.de') || text.contains('flatexDEGIRO')) {
     return _degiro(text);
+  }
+  if (text.contains('Saxo Bank') && text.contains('Trade details')) {
+    return [_saxoTrade(text)];
   }
   if (text.contains('neon Switzerland AG')) return _neon(text);
   if (text.contains('UBS Switzerland AG')) return _ubs(text);
@@ -1667,6 +1675,195 @@ _Booking _degiroDividend(String text) {
           ),
     tax: _scaled(figures.group(3)!.replaceAll('-', ''), moneyScale),
   );
+}
+
+_Booking _saxoTrade(String text) {
+  final body = text.replaceAll("'", '').replaceAll('’', '');
+  final instrument = RegExp(
+    r'^Instrument (.+?) (?:Handelszeit|Trade time) (\d{2})-(\w+)-(\d{4}) (\d{2}):(\d{2}):(\d{2})$',
+    multiLine: true,
+  ).firstMatch(body);
+  final isin = RegExp(
+    r'^ISIN ([A-Z]{2}[A-Z0-9]{9}[0-9])\b',
+    multiLine: true,
+  ).firstMatch(body);
+  final ticker = RegExp(
+    r'^Symbol ([A-Z0-9._-]+):',
+    multiLine: true,
+  ).firstMatch(body);
+  final traded = RegExp(
+    r'(?:Gehandelter Wert|Traded Value) -?[\d.,]+ ([A-Z]{3})',
+  ).firstMatch(body);
+  final ordered = RegExp(
+    r'^Ordertyp .* -?[\d.,]+ ([A-Z]{3})$',
+    multiLine: true,
+  ).firstMatch(body);
+  final shares = RegExp(r'Menge (-)?([\d.,]+)').firstMatch(body);
+  final account = RegExp(
+    r'(?:W.hrung|Currency): ([A-Z]{3})',
+  ).firstMatch(body);
+  final net = RegExp(
+    r'^(?:Nettobetrag|Net Amount) .*?(-?[\d.,]+)$',
+    multiLine: true,
+  ).allMatches(body).lastOrNull;
+  if (instrument == null ||
+      isin == null ||
+      shares == null ||
+      account == null ||
+      net == null ||
+      (traded == null && ordered == null)) {
+    throw StatementImportException(
+      'This Saxo trade is missing the security, the shares, or the amount.',
+    );
+  }
+  final securityCurrency = (traded ?? ordered)!.group(1)!;
+  final accountCurrency = account.group(1)!;
+  final sell = body.contains('K/V Verkauf') || shares.group(1) != null;
+  var fees = 0;
+  var tax = 0;
+  String? rate;
+  // The booked amount is the last figure. Stamp duty keeps it as tax and
+  // moves the conversion cost into the fee. A commission adds both figures.
+  final detailed = RegExp(
+    r'^(Aktienbetrag|Share Amount|Provision|Commission|Stempelgebühr) \d+ \d{2}-\S+-\d{4} \d{2}-\S+-\d{4} -?[\d.,]+ ([\d.,]+) (-?[\d.,]+) (-?[\d.,]+)$',
+    multiLine: true,
+  ).allMatches(body);
+  if (detailed.isEmpty) {
+    throw StatementImportException(
+      'This Saxo trade is missing the booking lines.',
+    );
+  }
+  for (final row in detailed) {
+    final label = row.group(1)!;
+    final conversion = _scaled(row.group(3)!, moneyScale).abs();
+    final booked = _scaled(row.group(4)!, moneyScale).abs();
+    if (label == 'Aktienbetrag' || label == 'Share Amount') {
+      rate ??= row.group(2);
+      fees += conversion;
+    } else if (label == 'Stempelgebühr') {
+      fees += conversion;
+      tax += booked - conversion;
+    } else {
+      fees += booked + conversion;
+    }
+  }
+  if (tax < 0) {
+    throw StatementImportException(
+      'This Saxo trade has a stamp duty smaller than its conversion cost.',
+    );
+  }
+  final amount = _scaled(net.group(1)!, moneyScale).abs();
+  final gross = securityCurrency == accountCurrency
+      ? null
+      : _saxoGross(
+          amount: amount,
+          fees: fees,
+          tax: tax,
+          buy: !sell,
+          currency: accountCurrency,
+          forexCurrency: securityCurrency,
+          rate: rate,
+        );
+  final order = RegExp(r'Order-ID (\d+)').firstMatch(body);
+  final trade = RegExp(r'Trade-ID (\d+)').firstMatch(body);
+  final note = [
+    if (order != null) 'Order-ID ${order.group(1)}',
+    if (trade != null) 'Trade-ID ${trade.group(1)}',
+  ].join(' | ');
+  return _Booking(
+    kind: sell ? _StatementKind.sell : _StatementKind.buy,
+    date: DateTime.utc(
+      int.parse(instrument.group(4)!),
+      _saxoMonth(instrument.group(3)!),
+      int.parse(instrument.group(2)!),
+      int.parse(instrument.group(5)!),
+      int.parse(instrument.group(6)!),
+      int.parse(instrument.group(7)!),
+    ),
+    name: instrument.group(1)!.trim(),
+    shares: _scaled(shares.group(2)!, shareScale),
+    amount: amount,
+    currency: accountCurrency,
+    securityCurrency: securityCurrency,
+    isin: isin.group(1),
+    ticker: ticker?.group(1),
+    fees: fees,
+    tax: tax,
+    note: note.isEmpty ? null : note,
+    gross: gross,
+  );
+}
+
+TransactionUnit _saxoGross({
+  required int amount,
+  required int fees,
+  required int tax,
+  required bool buy,
+  required String currency,
+  required String forexCurrency,
+  required String? rate,
+}) {
+  if (rate == null) {
+    throw StatementImportException(
+      'This Saxo trade settles in $currency and does not give an exchange rate.',
+    );
+  }
+  final expected = buy ? amount - fees - tax : amount + fees + tax;
+  return TransactionUnit(
+    type: UnitType.grossValue,
+    currency: currency,
+    amount: expected,
+    forexCurrency: forexCurrency,
+    forexAmount: _saxoForex(expected, rate),
+    exchangeRate: rate.replaceAll(',', '.'),
+  );
+}
+
+int _saxoForex(int cents, String rate) {
+  var text = rate.trim();
+  if (text.contains(',')) {
+    text = text.replaceAll('.', '').replaceAll(',', '.');
+  }
+  final parts = text.split('.');
+  if (parts.length > 2 || parts.any((part) => !RegExp(r'^\d+$').hasMatch(part))) {
+    throw StatementImportException('This Saxo exchange rate cannot be read.');
+  }
+  final scale = parts.length == 2 ? parts[1].length : 0;
+  final unscaled = BigInt.parse(parts.join());
+  if (unscaled == BigInt.zero) {
+    throw StatementImportException('This Saxo exchange rate is zero.');
+  }
+  return divideHalfEvenBig(
+    BigInt.from(cents) * BigInt.from(10).pow(scale),
+    unscaled,
+  ).toInt();
+}
+
+int _saxoMonth(String raw) {
+  const months = {
+    'jan': 1,
+    'feb': 2,
+    'mar': 3,
+    'mär': 3,
+    'mrz': 3,
+    'apr': 4,
+    'may': 5,
+    'mai': 5,
+    'jun': 6,
+    'jul': 7,
+    'aug': 8,
+    'sep': 9,
+    'oct': 10,
+    'okt': 10,
+    'nov': 11,
+    'dec': 12,
+    'dez': 12,
+  };
+  final month = months[raw.toLowerCase()];
+  if (month == null) {
+    throw StatementImportException('This Saxo trade date cannot be read.');
+  }
+  return month;
 }
 
 List<_Booking> _neon(String text) {

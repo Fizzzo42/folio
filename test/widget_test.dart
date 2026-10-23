@@ -165,6 +165,7 @@ void main() {
     expect(find.textContaining('UBS'), findsOneWidget);
     expect(find.textContaining('neon'), findsOneWidget);
     expect(find.textContaining('DEGIRO'), findsOneWidget);
+    expect(find.textContaining('Saxo'), findsOneWidget);
     expect(find.text('Choose file'), findsOneWidget);
 
     await tester.tap(find.text('Cancel'));

@@ -2764,6 +2764,101 @@ date,USD,CHF
       amount: 0,
     );
     expect(expired.date, DateTime.utc(2019, 2, 8, 13, 27));
+
+    void expectSaxo(
+      String file, {
+      required String name,
+      required String isin,
+      required String ticker,
+      required DateTime date,
+      required int shares,
+      required int amount,
+      required int fees,
+      required int taxes,
+      required int gross,
+      required int forex,
+      required String note,
+    }) {
+      final client = load(file);
+      final security = client.securities.single;
+      final trade = client.portfolios.single.transactions.single;
+      expect(security.name, name, reason: file);
+      expect(security.isin, isin, reason: file);
+      expect(security.tickerSymbol, ticker, reason: file);
+      expect(security.currency, 'USD', reason: file);
+      expect(trade.type, PortfolioTransactionType.buy, reason: file);
+      expect(trade.date, date, reason: file);
+      expect(trade.shares, shares, reason: file);
+      expect(trade.amount, amount, reason: file);
+      expect(trade.currency, 'CHF', reason: file);
+      expect(trade.note, note, reason: file);
+      expect(trade.unitSum(UnitType.fee), fees, reason: file);
+      expect(trade.unitSum(UnitType.tax), taxes, reason: file);
+      final unit = trade.units
+          .where((item) => item.type == UnitType.grossValue)
+          .single;
+      expect(unit.currency, 'CHF', reason: file);
+      expect(unit.amount, gross, reason: file);
+      expect(unit.forexCurrency, 'USD', reason: file);
+      expect(unit.forexAmount, forex, reason: file);
+    }
+
+    expectSaxo(
+      'saxo_kauf01.txt',
+      name: 'iShares Core MSCI World UCITS ETF',
+      isin: 'IE00B4L5Y983',
+      ticker: 'SWDA',
+      date: DateTime.utc(2024, 12, 5, 11, 21, 27),
+      shares: 49 * shareFactor,
+      amount: 486943,
+      fees: 1214,
+      taxes: 727,
+      gross: 485002,
+      forex: 546677,
+      note: 'Order-ID 5236807355 | Trade-ID 6093088529',
+    );
+    expectSaxo(
+      'saxo_kauf02.txt',
+      name: 'iShares Core MSCI World UCITS ETF',
+      isin: 'IE00B4L5Y983',
+      ticker: 'SWDA',
+      date: DateTime.utc(2024, 12, 5, 11, 21, 27),
+      shares: 49 * shareFactor,
+      amount: 486943,
+      fees: 1214,
+      taxes: 727,
+      gross: 485002,
+      forex: 546677,
+      note: 'Order-ID 5236807355 | Trade-ID 6093088529',
+    );
+    expectSaxo(
+      'saxo_kauf03.txt',
+      name: 'iShares Core MSCI World UCITS ETF',
+      isin: 'IE00B4L5Y983',
+      ticker: 'SWDA',
+      date: DateTime.utc(2025, 2, 5, 10, 35),
+      shares: 214 * shareFactor,
+      amount: 2148086,
+      fees: 5356,
+      taxes: 3209,
+      gross: 2139521,
+      forex: 2365507,
+      note: 'Order-ID 5253341230 | Trade-ID 6154473459',
+    );
+    expectSaxo(
+      'saxo_kauf04.txt',
+      name: 'Alphabet Inc. - A Share',
+      isin: 'US02079K3059',
+      ticker: 'GOOGL',
+      date: DateTime.utc(2025, 4, 7, 19, 0, 21),
+      shares: 15 * shareFactor,
+      amount: 190360,
+      fees: 627,
+      taxes: 284,
+      gross: 189449,
+      forex: 220069,
+      note: 'Order-ID 5555555555 | Trade-ID 6666666666',
+    );
   });
 }
 

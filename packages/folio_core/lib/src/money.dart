@@ -33,6 +33,22 @@ BigInt divideHalfDownBig(BigInt numerator, BigInt denominator) {
   return _divideHalf(numerator, denominator, tieAway: false);
 }
 
+/// `round(numerator / denominator)` with half to even, matching
+/// `BigDecimal` `HALF_EVEN`.
+BigInt divideHalfEvenBig(BigInt numerator, BigInt denominator) {
+  if (denominator == BigInt.zero) {
+    throw ArgumentError('division by zero');
+  }
+  final negative = numerator.isNegative != denominator.isNegative;
+  final n = numerator.abs();
+  final d = denominator.abs();
+  final q = n ~/ d;
+  final twice = (n % d) * BigInt.two;
+  final bump = twice > d || (twice == d && q.isOdd);
+  final rounded = bump ? q + BigInt.one : q;
+  return negative ? -rounded : rounded;
+}
+
 BigInt _divideHalf(
   BigInt numerator,
   BigInt denominator, {

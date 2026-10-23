@@ -246,7 +246,7 @@ class _FolioShellState extends ConsumerState<FolioShell> {
             'Folio reads Comdirect, Trade Republic, Scalable Capital, ING, '
             'DKB, Consorsbank, flatex, Commerzbank, Deutsche Bank, Postbank, '
             'onvista, Baader Bank, DAB, GENO Broker, Tradegate, Revolut, '
-            'Swissquote and Yuh, PostFinance, UBS, neon, and DEGIRO. '
+            'Swissquote and Yuh, PostFinance, UBS, neon, DEGIRO, and Saxo. '
             'A scanned page with no text is left unread.',
           ),
         ),
