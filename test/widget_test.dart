@@ -61,6 +61,16 @@ void main() {
     expect(find.text('Payments'), findsWidgets);
     expect(find.text('Dividends'), findsOneWidget);
 
+    await tester.tap(find.text('Trades'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('oldest of those lots'), findsOneWidget);
+    expect(find.textContaining('APPLE'), findsWidgets);
+    expect(find.text('USD -20.40'), findsOneWidget);
+    expect(find.text('USD -4.90'), findsOneWidget);
+    await tester.tap(find.text('Moving average'));
+    await tester.pumpAndSettle();
+    expect(find.text('USD -20.40'), findsOneWidget);
+
     await tester.tap(find.text('Prices'));
     await tester.pumpAndSettle();
     expect(find.text('Historical prices'), findsOneWidget);

@@ -14,6 +14,7 @@ class RealizedGain {
     required this.proceeds,
     required this.cost,
     required this.method,
+    required this.closing,
     this.unmatchedShares = 0,
     this.tax = 0,
     this.fee = 0,
@@ -27,6 +28,9 @@ class RealizedGain {
   final int proceeds;
   final int cost;
   final String method;
+
+  /// `sale` for a sell, `delivery` for an outbound delivery.
+  final String closing;
   final int unmatchedShares;
   final int tax;
   final int fee;
@@ -186,6 +190,9 @@ List<RealizedGain> _fifo(Security security, List<_Event> events) {
         proceeds: event.cash,
         cost: closed.cost,
         method: 'fifo',
+        closing: tx.type == PortfolioTransactionType.deliveryOutbound
+            ? 'delivery'
+            : 'sale',
         unmatchedShares: closed.unmatched,
         tax: event.tax,
         fee: event.fee,
@@ -252,6 +259,9 @@ List<RealizedGain> _average(Security security, List<_Event> events) {
         proceeds: event.cash,
         cost: basis,
         method: 'average',
+        closing: tx.type == PortfolioTransactionType.deliveryOutbound
+            ? 'delivery'
+            : 'sale',
         unmatchedShares: tx.shares > held ? tx.shares - held : 0,
         tax: event.tax,
         fee: event.fee,

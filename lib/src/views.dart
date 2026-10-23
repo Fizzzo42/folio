@@ -237,6 +237,114 @@ class HoldingsView extends StatelessWidget {
   }
 }
 
+class TradesView extends StatefulWidget {
+  const TradesView({super.key, required this.session});
+
+  final Session session;
+
+  @override
+  State<TradesView> createState() => _TradesViewState();
+}
+
+class _TradesViewState extends State<TradesView> {
+  String _method = 'fifo';
+
+  @override
+  Widget build(BuildContext context) {
+    final report = widget.session.gains;
+    final source = _method == 'fifo' ? report.fifo : report.average;
+    final rows = source.toList()
+      ..sort((a, b) {
+        final byDate = b.sold.compareTo(a.sold);
+        if (byDate != 0) return byDate;
+        return a.security.label.compareTo(b.security.label);
+      });
+    final currencies = rows.map((row) => row.security.currency).toSet().toList()
+      ..sort();
+    final totals = currencies
+        .map(
+          (currency) =>
+              '$currency ${formatAmount(report.total(source, currency), signed: true)}',
+        )
+        .join(' · ');
+    final methodLabel = _method == 'fifo' ? 'FIFO' : 'moving average';
+    return _Page(
+      title: 'Trades',
+      subtitle: rows.isEmpty
+          ? 'Realized gain is proceeds minus cost, in the security currency.'
+          : 'Cost uses $methodLabel across the lots a close consumes. The acquired date is the oldest of those lots. Totals $totals.',
+      trailing: Wrap(
+        spacing: 8,
+        children: [
+          ChoiceChip(
+            label: const Text('FIFO'),
+            selected: _method == 'fifo',
+            onSelected: (_) => setState(() => _method = 'fifo'),
+          ),
+          ChoiceChip(
+            label: const Text('Moving average'),
+            selected: _method == 'average',
+            onSelected: (_) => setState(() => _method = 'average'),
+          ),
+        ],
+      ),
+      child: rows.isEmpty
+          ? const _Empty(text: 'No closed trades in this ledger.')
+          : Column(
+              children: [
+                for (final row in rows) ...[
+                  _TradeRow(row: row, session: widget.session),
+                  const Divider(height: 1),
+                ],
+              ],
+            ),
+    );
+  }
+}
+
+class _TradeRow extends StatelessWidget {
+  const _TradeRow({required this.row, required this.session});
+
+  final RealizedGain row;
+  final Session session;
+
+  @override
+  Widget build(BuildContext context) {
+    final currency = row.security.currency;
+    final portfolio = session.client.portfolios
+        .where((item) => item.uuid == row.portfolioId)
+        .firstOrNull
+        ?.name;
+    final kind = row.closing == 'delivery' ? 'Outbound delivery' : 'Sale';
+    final charges = [
+      if (row.tax != 0) 'tax ${formatAmount(row.tax, currency: currency)}',
+      if (row.fee != 0) 'fee ${formatAmount(row.fee, currency: currency)}',
+      if (row.unmatchedShares > 0)
+        'unmatched ${formatShares(row.unmatchedShares)}',
+    ].join(' · ');
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      onTap: () => showSecurityDialog(context, row.security),
+      title: Text(row.security.label),
+      subtitle: Text(
+        '$kind · ${formatShares(row.shares)} shares · ${formatDate(row.acquired)} → ${formatDate(row.sold)}'
+        ' · cost ${formatAmount(row.cost, currency: currency)}'
+        ' · proceeds ${formatAmount(row.proceeds, currency: currency)}'
+        '${portfolio == null ? '' : ' · $portfolio'}'
+        '${charges.isEmpty ? '' : ' · $charges'}',
+      ),
+      isThreeLine: true,
+      trailing: Text(
+        formatAmount(row.gain, currency: currency, signed: true),
+        style: TextStyle(
+          color: gainColor(context, row.gain),
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+    );
+  }
+}
+
 class ActivityView extends StatefulWidget {
   const ActivityView({super.key, required this.session});
 
