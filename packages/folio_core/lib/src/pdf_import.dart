@@ -100,7 +100,8 @@ void _book(Client client, _Booking booking) {
       shares: security == null ? 0 : booking.shares,
       tax: booking.tax,
       fee: booking.fees,
-      note: 'Imported statement',
+      note: booking.note ?? 'Imported statement',
+      gross: booking.gross,
     );
     return;
   }
@@ -117,7 +118,8 @@ void _book(Client client, _Booking booking) {
       exDate: booking.exDate,
       tax: booking.tax,
       fee: booking.fees,
-      note: 'Imported statement',
+      note: booking.note ?? 'Imported statement',
+      gross: booking.gross,
     );
     return;
   }
@@ -1960,8 +1962,12 @@ _Booking _ubsDividend(String text) {
     r"^([\d'.]+) (.+) \(([A-Z0-9]{1,6})\) BRUTTO$",
     multiLine: true,
   ).firstMatch(text);
+  final plain = RegExp(
+    r"^([\d'.]+) (.+) BRUTTO$",
+    multiLine: true,
+  ).firstMatch(text);
   final gross = RegExp(
-    r"^BRUTTO ([A-Z]{3}) [\d'.]+$",
+    r"^BRUTTO ([A-Z]{3}) ([\d'.]+)$",
     multiLine: true,
   ).firstMatch(text);
   final credit = RegExp(
@@ -1971,29 +1977,90 @@ _Booking _ubsDividend(String text) {
   final taxable = RegExp(
     r"STEUERBARER ERTRAG \(USD/CHF [\d.]+ \) ([A-Z]{3}) ([\d'.]+)",
   ).firstMatch(text);
-  if (ids == null || holding == null || credit == null) {
+  final rate = RegExp(
+    r'^UMRECHNUNGSKURS ([A-Z]{3})/([A-Z]{3}) ([\d.]+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  if (ids == null ||
+      (holding == null && plain == null) ||
+      gross == null ||
+      credit == null) {
     throw StatementImportException(
       'This UBS dividend is missing the security, the shares, or the amount.',
     );
   }
+  final named = holding ?? plain!;
+  final tickerLine = RegExp(
+    r'^\(([A-Z0-9]{1,6})\)$',
+    multiLine: true,
+  ).firstMatch(text);
   final amount = _swiss(credit.group(5)!, moneyScale);
   final taxableAmount = taxable == null
       ? null
       : _swiss(taxable.group(2)!, moneyScale);
+  final securityCurrency = gross.group(1)!;
+  final accountCurrency = credit.group(4)!;
+  final order = RegExp(
+    r'^(Auftrags-Nr\. .+)$',
+    multiLine: true,
+  ).firstMatch(text);
+  final marge = RegExp(
+    r'^FX-Marge von ([A-Z]{3}) ([\d.]+) inbegriffen',
+    multiLine: true,
+  ).firstMatch(text);
+  final note = [
+    if (order != null) order.group(1)!.trim(),
+    if (marge != null) 'FX-Marge: ${marge.group(2)} ${marge.group(1)}',
+  ].join(' | ');
   return _Booking(
     kind: _StatementKind.dividend,
     date: _dmy(credit.group(1)!, credit.group(2)!, credit.group(3)!),
-    name: holding.group(2)!.trim(),
-    shares: _swiss(holding.group(1)!, shareScale),
+    name: named.group(2)!.trim(),
+    shares: _swiss(named.group(1)!, shareScale),
     amount: amount,
-    currency: credit.group(4)!,
-    securityCurrency: gross?.group(1),
+    currency: accountCurrency,
+    securityCurrency: securityCurrency,
     isin: ids.group(2),
     wkn: ids.group(1),
-    ticker: holding.group(3),
+    ticker: holding?.group(3) ?? tickerLine?.group(1),
     exDate: ex == null ? null : _dmy(ex.group(1)!, ex.group(2)!, ex.group(3)!),
     tax: taxableAmount == null ? 0 : taxableAmount - amount,
+    note: note.isEmpty ? null : note,
+    gross: rate == null || securityCurrency == accountCurrency
+        ? null
+        : TransactionUnit(
+            type: UnitType.grossValue,
+            currency: rate.group(2)!,
+            amount: _multiplyRateHalfEven(
+              _swiss(gross.group(2)!, moneyScale),
+              rate.group(3)!,
+            ),
+            forexCurrency: rate.group(1),
+            forexAmount: _swiss(gross.group(2)!, moneyScale),
+            exchangeRate: rate.group(3),
+          ),
   );
+}
+
+int _multiplyRateHalfEven(int cents, String rate) {
+  var text = rate.trim();
+  if (text.contains(',')) {
+    text = text.replaceAll('.', '').replaceAll(',', '.');
+  }
+  final parts = text.split('.');
+  if (parts.length > 2 ||
+      parts.any((part) => !RegExp(r'^\d+$').hasMatch(part))) {
+    throw StatementImportException('This exchange rate cannot be read.');
+  }
+  final scale = parts.length == 2 ? parts[1].length : 0;
+  final unscaled = BigInt.parse(parts.join());
+  if (unscaled == BigInt.zero) {
+    throw StatementImportException('This exchange rate is zero.');
+  }
+  return divideHalfEvenBig(
+    BigInt.from(cents) * unscaled,
+    BigInt.from(10).pow(scale),
+  ).toInt();
 }
 
 List<_Booking> _swissquote(String text) {

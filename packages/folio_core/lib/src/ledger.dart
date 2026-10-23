@@ -159,6 +159,7 @@ AccountTransaction addCashTransaction(
   DateTime? exDate,
   int tax = 0,
   int fee = 0,
+  TransactionUnit? gross,
 }) {
   if (amount <= 0) throw LedgerException('Amount must be greater than zero.');
   if (tax < 0 || fee < 0)
@@ -199,6 +200,7 @@ AccountTransaction addCashTransaction(
       ),
     );
   }
+  if (gross != null) units.add(gross);
   final tx = AccountTransaction(
     uuid: newId(),
     date: date,

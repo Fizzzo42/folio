@@ -2086,6 +2086,10 @@ date,USD,CHF
       String? wkn,
       String currency = 'EUR',
       DateTime? exDate,
+      String? ticker,
+      String? note,
+      int? gross,
+      int? forex,
     }) {
       final client = load(file);
       final security = client.securities.single;
@@ -2094,12 +2098,25 @@ date,USD,CHF
       expect(security.wkn, wkn, reason: file);
       expect(security.name, name, reason: file);
       expect(security.currency, currency, reason: file);
+      if (ticker != null) {
+        expect(security.tickerSymbol, ticker, reason: file);
+      }
       expect(credit.type, AccountTransactionType.dividends, reason: file);
       expect(credit.shares, shares, reason: file);
       expect(credit.amount, amount, reason: file);
       expect(credit.date, date, reason: file);
       expect(credit.exDate, exDate, reason: file);
       expect(credit.unitSum(UnitType.tax), taxes, reason: file);
+      if (note != null) expect(credit.note, note, reason: file);
+      if (gross != null) {
+        final unit = credit.units
+            .where((item) => item.type == UnitType.grossValue)
+            .single;
+        expect(unit.amount, gross, reason: file);
+        expect(unit.currency, credit.currency, reason: file);
+        expect(unit.forexCurrency, currency, reason: file);
+        expect(unit.forexAmount, forex, reason: file);
+      }
       expect(accountBalance(client.accounts.single), amount, reason: file);
     }
 
@@ -2614,6 +2631,7 @@ date,USD,CHF
       'ubs_dividende01.txt',
       isin: 'US6541061031',
       wkn: '957150',
+      ticker: 'NKE',
       currency: 'USD',
       name: 'AKT -B- NIKE INC.',
       shares: 20 * shareFactor,
@@ -2621,6 +2639,25 @@ date,USD,CHF
       taxes: 165,
       date: DateTime.utc(2021, 12, 28),
       exDate: DateTime.utc(2021, 12, 3),
+      note: 'Auftrags-Nr. 3256654',
+      gross: 550,
+      forex: 610,
+    );
+    expectDividend(
+      'ubs_dividende02.txt',
+      isin: 'GB00BP6MXD84',
+      wkn: '115606002',
+      ticker: 'SHEL',
+      currency: 'EUR',
+      name: 'N-AKT SHELL PLC',
+      shares: 546 * shareFactor,
+      amount: 15564,
+      taxes: 0,
+      date: DateTime.utc(2023, 12, 20),
+      exDate: DateTime.utc(2023, 11, 16),
+      note: 'Auftrags-Nr. 4083256 | FX-Marge: 2.62 CHF',
+      gross: 15564,
+      forex: 16762,
     );
     expectTrade(
       'neon_buy01.txt',
