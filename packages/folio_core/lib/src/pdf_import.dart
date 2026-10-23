@@ -1529,10 +1529,71 @@ Security _statementSecurity(Client client, _Booking booking) {
 
 List<_Booking> _degiro(String text) {
   if (text.contains('Dividend note')) return [_degiroDividend(text)];
+  if (text.contains('Transaktionsübersicht') ||
+      text.contains('Transaktionsuebersicht')) {
+    return _degiroOverview(text);
+  }
   if (text.contains('Kontoauszug')) return _degiroDeposits(text);
   throw StatementImportException(
-    'This DEGIRO statement is not a dividend note or an account statement.',
+    'This DEGIRO statement is not a dividend note, a transaction overview, or an account statement.',
   );
+}
+
+List<_Booking> _degiroOverview(String text) {
+  final rows = RegExp(
+    r'^(\d{2})-(\d{2})-(\d{4}) (\d{2}):(\d{2}) (.+?) ([A-Z]{2}[A-Z0-9]{9}[0-9]) [A-Z0-9]{3,4} (-?[\d.,]+)((?: [A-Z]{3} -?[\d.,]+)+)$',
+    multiLine: true,
+  ).allMatches(text);
+  if (rows.isEmpty) {
+    throw StatementImportException(
+      'This DEGIRO transaction overview has no trades.',
+    );
+  }
+  return [for (final row in rows) _degiroOverviewRow(row)];
+}
+
+_Booking _degiroOverviewRow(RegExpMatch row) {
+  final pairs = RegExp(
+    r'([A-Z]{3}) (-?[\d.,]+)',
+  ).allMatches(row.group(9)!).toList();
+  if (pairs.length < 4) {
+    throw StatementImportException('This DEGIRO trade is missing the amount.');
+  }
+  final total = pairs.last;
+  final amount = _scaled(total.group(2)!, moneyScale).abs();
+  final sell = row.group(8)!.startsWith('-');
+  final fee = pairs.length >= 5
+      ? _scaled(pairs[pairs.length - 2].group(2)!, moneyScale).abs()
+      : 0;
+  return _Booking(
+    kind: amount == 0
+        ? (sell ? _StatementKind.deliveryOut : _StatementKind.deliveryIn)
+        : (sell ? _StatementKind.sell : _StatementKind.buy),
+    date: DateTime.utc(
+      int.parse(row.group(3)!),
+      int.parse(row.group(2)!),
+      int.parse(row.group(1)!),
+      int.parse(row.group(4)!),
+      int.parse(row.group(5)!),
+    ),
+    name: row.group(6)!.trim(),
+    shares: _degiroShares(row.group(8)!, total.group(2)!),
+    amount: amount,
+    currency: total.group(1)!,
+    securityCurrency: pairs.first.group(1),
+    isin: row.group(7),
+    fees: fee,
+  );
+}
+
+int _degiroShares(String raw, String amount) {
+  var body = raw.replaceAll('-', '').replaceAll("'", '').replaceAll('’', '');
+  if (amount.contains(',')) {
+    body = body.replaceAll('.', '').replaceAll(',', '.');
+  } else {
+    body = body.replaceAll(',', '');
+  }
+  return parseScaled(body, shareScale);
 }
 
 List<_Booking> _degiroDeposits(String text) {

@@ -2707,6 +2707,63 @@ date,USD,CHF
       date: DateTime.utc(2020, 6, 22),
       exDate: DateTime.utc(2020, 5, 14),
     );
+    final overview = load('degiro_uebersicht01.txt');
+    expect(overview.securities, hasLength(17));
+    final holdings = overview.portfolios.single.transactions;
+    expect(
+      holdings.where((tx) => tx.type == PortfolioTransactionType.buy).length,
+      19,
+    );
+    expect(
+      holdings.where((tx) => tx.type == PortfolioTransactionType.sell).length,
+      9,
+    );
+    expect(
+      holdings
+          .where((tx) => tx.type == PortfolioTransactionType.deliveryOutbound)
+          .length,
+      4,
+    );
+    PortfolioTransaction tradeOf({
+      required PortfolioTransactionType type,
+      required String isin,
+      required int shares,
+      required int amount,
+    }) {
+      return holdings.firstWhere((tx) {
+        final security = overview.securities
+            .where((item) => item.uuid == tx.securityId)
+            .firstOrNull;
+        return tx.type == type &&
+            security?.isin == isin &&
+            tx.shares == shares &&
+            tx.amount == amount;
+      });
+    }
+
+    final sale = tradeOf(
+      type: PortfolioTransactionType.sell,
+      isin: 'DE000C21EMZ1',
+      shares: 3 * shareFactor,
+      amount: 44730,
+    );
+    expect(sale.date, DateTime.utc(2019, 3, 29, 12, 18));
+    expect(sale.unitSum(UnitType.fee), 270);
+    final buy = tradeOf(
+      type: PortfolioTransactionType.buy,
+      isin: 'DE000C25KFF5',
+      shares: 2 * shareFactor,
+      amount: 13280,
+    );
+    expect(buy.date, DateTime.utc(2019, 2, 8, 10, 54));
+    expect(buy.unitSum(UnitType.fee), 180);
+    final expired = tradeOf(
+      type: PortfolioTransactionType.deliveryOutbound,
+      isin: 'DE000C25KFE8',
+      shares: 3 * shareFactor,
+      amount: 0,
+    );
+    expect(expired.date, DateTime.utc(2019, 2, 8, 13, 27));
   });
 }
 
