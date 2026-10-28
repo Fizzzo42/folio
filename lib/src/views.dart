@@ -4,6 +4,7 @@ import 'package:folio_core/folio_core.dart';
 import 'chart.dart';
 import 'dashboard.dart';
 import 'format.dart';
+import 'motion.dart';
 import 'state.dart';
 import 'theme.dart';
 
@@ -34,132 +35,114 @@ class OverviewView extends StatelessWidget {
     final irr = session.irrCombined();
     final realized = session.gains.total(session.gains.fifo, base);
 
+    final heroStyle = Theme.of(context).textTheme.headlineLarge?.copyWith(
+      color: Theme.of(context).colorScheme.onSurface,
+    );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 32),
+      padding: const EdgeInsets.fromLTRB(28, 12, 28, 56),
       children: [
         Text(
           session.sample ? 'A worked example' : 'Your ledger',
-          style: Theme.of(context).textTheme.bodyMedium,
+          style: Theme.of(context).textTheme.labelMedium,
         ),
-        const SizedBox(height: 4),
-        Text(session.label, style: Theme.of(context).textTheme.headlineMedium),
+        const SizedBox(height: 8),
+        Text(session.label, style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 6),
         Text(
-          'File version ${client.version} · base currency $base · ${client.securities.length} securities · ${client.accounts.length} accounts',
-          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-            color: Theme.of(
-              context,
-            ).colorScheme.onSurface.withValues(alpha: 0.7),
-          ),
+          '$base · ${client.securities.length} securities · ${client.accounts.length} accounts',
+          style: Theme.of(context).textTheme.bodyMedium,
         ),
         if (session.warnings.isNotEmpty) ...[
           const SizedBox(height: 16),
           for (final warning in session.warnings) _Note(text: warning),
         ],
-        const SizedBox(height: 20),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final columns = constraints.maxWidth < 520
-                ? 1
-                : (constraints.maxWidth < 900 ? 2 : 3);
-            final cardWidth =
-                (constraints.maxWidth - 12 * (columns - 1)) / columns;
-            return Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              children: [
-                MetricCard(
-                  width: cardWidth,
-                  label: 'Cash · $base',
-                  value: formatAmount(cash),
-                  detail:
-                      '${client.accounts.where((a) => a.currency == base).length} accounts in $base',
-                ),
-                MetricCard(
-                  width: cardWidth,
-                  label: 'Total · $base',
-                  value: total == null ? '—' : formatAmount(total),
-                  detail: 'Cash and holdings, converted with ECB rates',
-                ),
-                MetricCard(
-                  width: cardWidth,
-                  label: 'Time-weighted return',
-                  value: formatPercent(performance?.ttwror),
-                  detail: performance == null
-                      ? 'No $base history'
-                      : '${formatPercent(performance.ttwrorAnnualized)} annualized · vol ${formatPercent(performance.volatility, signed: false)}',
-                  tone: performance?.ttwror ?? 0,
-                ),
-                MetricCard(
-                  width: cardWidth,
-                  label: 'Internal rate of return',
-                  value: formatPercent(irr),
-                  detail: performance == null
-                      ? 'Needs a start and end value'
-                      : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)} · ${performance.maxDrawdownDuration} days',
-                  tone: irr ?? 0,
-                ),
-                MetricCard(
-                  width: cardWidth,
-                  label: 'Dividends · $base',
-                  value: formatAmount(dividends),
-                  detail: 'Net of tax, converted into $base',
-                ),
-                MetricCard(
-                  width: cardWidth,
-                  label: 'FIFO realized · $base',
-                  value: formatAmount(realized, signed: true),
-                  detail: 'Closed lots in $base. A sale’s tax stays on that lot.',
-                  tone: realized,
-                ),
-                MetricCard(
-                  width: cardWidth,
-                  label: 'Absolute change',
-                  value: performance == null
-                      ? '—'
-                      : formatAmount(performance.absoluteChange, signed: true),
-                  detail: performance == null
-                      ? 'No series'
-                      : 'Last day ${formatPercent(performance.delta)}',
-                  tone: performance?.absoluteChange ?? 0,
-                ),
-              ],
-            );
-          },
+        const SizedBox(height: 36),
+        Text('Portfolio value', style: Theme.of(context).textTheme.bodyMedium),
+        const SizedBox(height: 6),
+        total == null
+            ? Text('—', style: heroStyle)
+            : AnimatedAmount(cents: total, style: heroStyle),
+        const SizedBox(height: 8),
+        Text(
+          'Cash and holdings in $base, using ECB rates.',
+          style: Theme.of(context).textTheme.bodySmall,
         ),
-        const SizedBox(height: 16),
-        _Panel(
-          title: 'True time-weighted return · $base',
-          subtitle: performance == null || performance.points.length < 2
-              ? 'Portfolio Performance links each day as (value + money out) / (previous value + money in) − 1.'
-              : '${formatDate(performance.points.first.date)} to ${formatDate(performance.points.last.date)}. Deposits and deliveries are external flows. Buys, dividends, and fees stay inside the portfolio.',
-          child: performance == null || performance.points.length < 2
-              ? Text(
-                  performance == null || performance.warnings.isEmpty
-                      ? 'Nothing in this currency yet.'
-                      : performance.warnings.join(' '),
-                )
-              : Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    ReturnChart(series: performance),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Market value',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
+        const SizedBox(height: 28),
+        Wrap(
+          spacing: 28,
+          runSpacing: 18,
+          children: [
+            _QuietStat(
+              label: 'Cash · $base',
+              value: formatAmount(cash),
+              detail:
+                  '${client.accounts.where((a) => a.currency == base).length} accounts',
+            ),
+            _QuietStat(
+              label: 'Return',
+              value: formatPercent(performance?.ttwror),
+              detail: performance == null
+                  ? 'No $base history'
+                  : '${formatPercent(performance.ttwrorAnnualized)} annualized',
+              tone: performance?.ttwror,
+            ),
+            _QuietStat(
+              label: 'IRR',
+              value: formatPercent(irr),
+              detail: performance == null
+                  ? 'Needs a start and an end'
+                  : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)}',
+              tone: irr,
+            ),
+            _QuietStat(
+              label: 'Dividends',
+              value: formatAmount(dividends),
+              detail: 'Net, in $base',
+            ),
+            _QuietStat(
+              label: 'Realized',
+              value: formatAmount(realized, signed: true),
+              detail: 'FIFO, in $base',
+              tone: realized.toDouble(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 40),
+        Text('Performance', style: Theme.of(context).textTheme.titleLarge),
+        const SizedBox(height: 6),
+        Text(
+          performance == null || performance.points.length < 2
+              ? 'Each day is linked from the previous close, with deposits treated as external flows.'
+              : '${formatDate(performance.points.first.date)} – ${formatDate(performance.points.last.date)}',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 12),
+        performance == null || performance.points.length < 2
+            ? Text(
+                performance == null || performance.warnings.isEmpty
+                    ? 'Nothing in this currency yet.'
+                    : performance.warnings.join(' '),
+              )
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  ReturnChart(series: performance),
+                  const SizedBox(height: 20),
+                  Text(
+                    'Market value',
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: 8),
+                  ValueChart(series: performance),
+                  if (performance.warnings.isNotEmpty) ...[
                     const SizedBox(height: 8),
-                    ValueChart(series: performance),
-                    if (performance.warnings.isNotEmpty) ...[
-                      const SizedBox(height: 8),
-                      Text(
-                        performance.warnings.join(' '),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
+                    Text(
+                      performance.warnings.join(' '),
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
                   ],
-                ),
-        ),
+                ],
+              ),
         if (session.series.where((s) => s.currency != base).isNotEmpty) ...[
           const SizedBox(height: 12),
           Wrap(
@@ -207,6 +190,166 @@ class OverviewView extends StatelessWidget {
           },
         ),
       ],
+    );
+  }
+}
+
+class _QuietStat extends StatelessWidget {
+  const _QuietStat({
+    required this.label,
+    required this.value,
+    required this.detail,
+    this.tone,
+  });
+
+  final String label;
+  final String value;
+  final String detail;
+  final num? tone;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 160,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: Theme.of(context).textTheme.titleLarge?.copyWith(
+              color: tone == null
+                  ? null
+                  : gainColor(context, tone!),
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+          const SizedBox(height: 4),
+          Text(detail, style: Theme.of(context).textTheme.bodySmall),
+        ],
+      ),
+    );
+  }
+}
+
+class LibraryView extends StatelessWidget {
+  const LibraryView({super.key, required this.onOpen});
+
+  final void Function(String section) onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(28, 12, 28, 56),
+      children: [
+        Text('Library', style: Theme.of(context).textTheme.headlineMedium),
+        const SizedBox(height: 8),
+        Text(
+          'The portfolio screen answers what you hold and how it did. Everything else is here, unchanged.',
+          style: Theme.of(context).textTheme.bodyMedium,
+        ),
+        const SizedBox(height: 32),
+        const _LibraryHeading('Reports'),
+        _LibraryLink(
+          label: 'Assets',
+          detail: 'Statement of assets, valued in the base currency.',
+          onTap: () => onOpen('assets'),
+        ),
+        _LibraryLink(
+          label: 'Allocation',
+          detail: 'Taxonomy pie and the rebalancing table.',
+          onTap: () => onOpen('allocation'),
+        ),
+        _LibraryLink(
+          label: 'Payments',
+          detail: 'Dividends, interest, taxes, and fees for one year.',
+          onTap: () => onOpen('payments'),
+        ),
+        _LibraryLink(
+          label: 'Trades',
+          detail: 'Realized gain on each closed sale and delivery.',
+          onTap: () => onOpen('trades'),
+        ),
+        const SizedBox(height: 28),
+        const _LibraryHeading('The book'),
+        _LibraryLink(
+          label: 'Accounts',
+          detail: 'Cash balances and the transactions on each account.',
+          onTap: () => onOpen('accounts'),
+        ),
+        _LibraryLink(
+          label: 'Securities',
+          detail: 'Names, identifiers, and quote charts.',
+          onTap: () => onOpen('securities'),
+        ),
+        _LibraryLink(
+          label: 'Prices',
+          detail: 'Edit a historic quote.',
+          onTap: () => onOpen('prices'),
+        ),
+        _LibraryLink(
+          label: 'Structure',
+          detail: 'Dashboards, classifications, plans, and attributes.',
+          onTap: () => onOpen('structure'),
+        ),
+      ],
+    );
+  }
+}
+
+class _LibraryHeading extends StatelessWidget {
+  const _LibraryHeading(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Text(text, style: Theme.of(context).textTheme.labelMedium),
+    );
+  }
+}
+
+class _LibraryLink extends StatelessWidget {
+  const _LibraryLink({
+    required this.label,
+    required this.detail,
+    required this.onTap,
+  });
+
+  final String label;
+  final String detail;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(16),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label, style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 2),
+                  Text(detail, style: Theme.of(context).textTheme.bodySmall),
+                ],
+              ),
+            ),
+            Icon(
+              Icons.arrow_forward,
+              size: 18,
+              color: Theme.of(context).textTheme.bodySmall?.color,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -787,13 +930,8 @@ class _Page extends StatelessWidget {
             );
           },
         ),
-        const SizedBox(height: 16),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-            child: child,
-          ),
-        ),
+        const SizedBox(height: 20),
+        child,
       ],
     );
   }
@@ -1144,7 +1282,7 @@ class _Note extends StatelessWidget {
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(12),
       decoration: BoxDecoration(
-        color: gold.withValues(alpha: 0.12),
+        color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Text(text),

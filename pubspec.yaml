@@ -67,6 +67,9 @@ flutter:
     - assets/samples/
     - assets/ecb/eurofxref.csv
   fonts:
+    - family: Outfit
+      fonts:
+        - asset: assets/fonts/Outfit-Variable.ttf
     - family: SourceSans3
       fonts:
         - asset: assets/fonts/SourceSans3-Regular.ttf

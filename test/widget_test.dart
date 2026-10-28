@@ -21,6 +21,17 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> open(WidgetTester tester, String label) async {
+    const primary = {'Portfolio', 'Holdings', 'Activity', 'Library'};
+    if (!primary.contains(label)) {
+      await tester.tap(find.text('Library').first);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text(label), 240);
+    }
+    await tester.tap(find.text(label).first);
+    await tester.pumpAndSettle();
+  }
+
   testWidgets('sample portfolio shows cash, holdings, and a security quote', (
     tester,
   ) async {
@@ -32,8 +43,7 @@ void main() {
     await tester.scrollUntilVisible(find.textContaining('BASF'), 400);
     expect(find.textContaining('BASF'), findsWidgets);
 
-    await tester.tap(find.text('Holdings'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Holdings');
     expect(find.textContaining('moving average'), findsOneWidget);
     expect(find.textContaining('14.00'), findsWidgets);
     expect(find.textContaining('APPLE'), findsWidgets);
@@ -44,25 +54,21 @@ void main() {
     await tester.tap(find.text('Close'));
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('Securities'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Securities');
     await tester.enterText(find.byType(TextField), 'APPLE');
     await tester.pump();
     expect(find.textContaining('APPLE'), findsWidgets);
     expect(find.textContaining('BASF'), findsNothing);
 
-    await tester.tap(find.text('Assets'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Assets');
     expect(find.text('Statement of assets'), findsOneWidget);
     expect(find.text('Cash Account 1'), findsOneWidget);
 
-    await tester.tap(find.text('Payments'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Payments');
     expect(find.text('Payments'), findsWidgets);
     expect(find.text('Dividends'), findsOneWidget);
 
-    await tester.tap(find.text('Trades'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Trades');
     expect(find.textContaining('oldest of those lots'), findsOneWidget);
     expect(find.textContaining('APPLE'), findsWidgets);
     expect(find.text('USD -20.40'), findsOneWidget);
@@ -71,8 +77,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('USD -20.40'), findsOneWidget);
 
-    await tester.tap(find.text('Prices'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Prices');
     expect(find.text('Historical prices'), findsOneWidget);
     expect(find.text('Save price'), findsOneWidget);
   });
@@ -100,9 +105,8 @@ void main() {
     expect(find.textContaining('protobuf dividend'), findsWidgets);
     await tester.scrollUntilVisible(find.textContaining('Commerzbank'), 400);
     expect(find.textContaining('Commerzbank'), findsWidgets);
-    expect(find.text('10.07'), findsWidgets);
-    await tester.tap(find.text('Accounts'));
-    await tester.pumpAndSettle();
+    expect(find.textContaining('10.07'), findsWidgets);
+    await open(tester, 'Accounts');
     expect(find.text('dividendExdate'), findsWidgets);
   });
 
@@ -114,17 +118,11 @@ void main() {
     await tester.tap(find.text('Taxonomy cases'));
     await tester.pumpAndSettle();
 
-    await tester.ensureVisible(find.text('Structure'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Structure'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Structure');
     expect(find.text('Classifications'), findsOneWidget);
     expect(find.textContaining('case_1'), findsWidgets);
 
-    await tester.ensureVisible(find.text('Allocation'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Allocation'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Allocation');
     expect(find.text('Rebalancing'), findsOneWidget);
     expect(find.text('Difference'), findsOneWidget);
   });
@@ -134,8 +132,7 @@ void main() {
   ) async {
     await launch(tester, const Size(1280, 900));
 
-    await tester.tap(find.text('Structure'));
-    await tester.pumpAndSettle();
+    await open(tester, 'Structure');
 
     expect(find.text('Dashboard'), findsWidgets);
     expect(find.textContaining('TTWROR'), findsWidgets);

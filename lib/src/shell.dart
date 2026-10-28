@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -7,11 +8,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:folio_core/folio_core.dart';
 import 'package:http/http.dart' as http;
 
+import 'appearance.dart';
 import 'feeds.dart';
 import 'record.dart';
 import 'reports_view.dart';
 import 'state.dart';
 import 'store.dart';
+import 'theme.dart';
 import 'views.dart';
 
 class FolioShell extends ConsumerStatefulWidget {
@@ -25,18 +28,11 @@ class _FolioShellState extends ConsumerState<FolioShell> {
   String _section = 'overview';
   bool _busy = false;
 
-  static const _sections = [
-    ('overview', 'Overview', Icons.insights_outlined),
-    ('holdings', 'Holdings', Icons.pie_chart_outline),
-    ('assets', 'Assets', Icons.account_balance_outlined),
-    ('allocation', 'Allocation', Icons.donut_large_outlined),
-    ('payments', 'Payments', Icons.calendar_month_outlined),
-    ('trades', 'Trades', Icons.swap_horiz_outlined),
-    ('activity', 'Activity', Icons.receipt_long_outlined),
-    ('accounts', 'Accounts', Icons.account_balance_wallet_outlined),
-    ('securities', 'Securities', Icons.candlestick_chart_outlined),
-    ('prices', 'Prices', Icons.edit_note_outlined),
-    ('structure', 'Structure', Icons.account_tree_outlined),
+  static const _primary = [
+    ('overview', 'Portfolio'),
+    ('holdings', 'Holdings'),
+    ('activity', 'Activity'),
+    ('library', 'Library'),
   ];
 
   @override
@@ -45,21 +41,15 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     final wide = MediaQuery.sizeOf(context).width >= 980;
     return Scaffold(
       body: async.when(
-        loading: () => const Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircularProgressIndicator(),
-              SizedBox(height: 16),
-              Text('Loading the ledger and exchange rates'),
-            ],
-          ),
-        ),
+        loading: () => const _LoadingLedger(),
         error: (error, _) => _Failure(
           message: error.toString(),
           onRetry: () => ref.invalidate(sessionProvider),
         ),
         data: (session) {
+          void open(String section) {
+            setState(() => _section = section);
+          }
           final body = switch (_section) {
             'holdings' => HoldingsView(session: session),
             'assets' => AssetsView(session: session),
@@ -78,89 +68,41 @@ class _FolioShellState extends ConsumerState<FolioShell> {
               session: session,
               onBookPlans: _bookPlans,
             ),
-            _ => OverviewView(
-              session: session,
-              onOpen: (section) => setState(() => _section = section),
-            ),
+            'library' => LibraryView(onOpen: open),
+            _ => OverviewView(session: session, onOpen: open),
           };
+          final stage = AnimatedSwitcher(
+            duration: folioMotion,
+            switchInCurve: folioEase,
+            switchOutCurve: Curves.easeInCubic,
+            child: KeyedSubtree(key: ValueKey(_section), child: body),
+          );
+          final bar = _TopBar(
+            session: session,
+            busy: _busy,
+            onOpen: _openFile,
+            onRecord: () => showRecordSheet(context, ref),
+            onSample: _openSample,
+            onCsvSample: _importSampleCsv,
+            onAction: _more,
+          );
           if (!wide) {
             return Column(
               children: [
-                _TopBar(
-                  session: session,
-                  busy: _busy,
-                  onOpen: _openFile,
-                  onRecord: () => showRecordSheet(context, ref),
-                  onSample: _openSample,
-                  onCsvSample: _importSampleCsv,
-                  onAction: _more,
-                ),
-                SizedBox(
-                  height: 48,
-                  child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(
-                      children: [
-                        for (final item in _sections)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: ChoiceChip(
-                              avatar: Icon(item.$3, size: 18),
-                              label: Text(item.$2),
-                              selected: _section == item.$1,
-                              onSelected: (_) =>
-                                  setState(() => _section = item.$1),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-                Expanded(child: body),
+                bar,
+                Expanded(child: stage),
+                _BottomNav(section: _section, onSelect: open),
               ],
             );
           }
           return Row(
             children: [
-              NavigationRail(
-                extended: MediaQuery.sizeOf(context).width >= 1180,
-                selectedIndex: _sections.indexWhere(
-                  (item) => item.$1 == _section,
-                ),
-                onDestinationSelected: (index) =>
-                    setState(() => _section = _sections[index].$1),
-                leading: Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 16, 12, 8),
-                  child: Text(
-                    'Folio',
-                    style: Theme.of(context).textTheme.headlineSmall?.copyWith(
-                      color: const Color(0xFFF3E6C8),
-                    ),
-                  ),
-                ),
-                destinations: [
-                  for (final item in _sections)
-                    NavigationRailDestination(
-                      icon: Icon(item.$3),
-                      label: Text(item.$2),
-                    ),
-                ],
-              ),
-              const VerticalDivider(width: 1),
+              _SideNav(section: _section, onSelect: open),
               Expanded(
                 child: Column(
                   children: [
-                    _TopBar(
-                      session: session,
-                      busy: _busy,
-                      onOpen: _openFile,
-                      onRecord: () => showRecordSheet(context, ref),
-                      onSample: _openSample,
-                      onCsvSample: _importSampleCsv,
-                      onAction: _more,
-                    ),
-                    Expanded(child: body),
+                    bar,
+                    Expanded(child: stage),
                   ],
                 ),
               ),
@@ -217,7 +159,46 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         await _updateRates();
       case 'plans':
         await _bookPlans();
+      case 'theme':
+        await _editAppearance();
     }
+  }
+
+  Future<void> _editAppearance() async {
+    final current = ref.read(themeModeProvider);
+    final next = await showDialog<ThemeMode>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Appearance'),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              for (final mode in ThemeMode.values)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(switch (mode) {
+                    ThemeMode.system => 'Match the system',
+                    ThemeMode.light => 'Light',
+                    ThemeMode.dark => 'Dark',
+                  }),
+                  trailing: current == mode ? const Icon(Icons.check) : null,
+                  onTap: () => Navigator.pop(context, mode),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Cancel'),
+          ),
+        ],
+      ),
+    );
+    if (next == null) return;
+    await ref.read(themeModeProvider.notifier).setMode(next);
   }
 
   Future<void> _importSampleCsv() async {
@@ -711,13 +692,17 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
+    final tone = Theme.of(context).scaffoldBackgroundColor.withValues(alpha: 0.86);
+    return ClipRect(
+      child: BackdropFilter(
+        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
+        child: Material(
+      color: tone,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.fromLTRB(20, 14, 12, 14),
             child: Row(
               children: [
                 Expanded(
@@ -822,6 +807,7 @@ class _TopBar extends StatelessWidget {
                       value: 'plans',
                       child: Text('Book due plans'),
                     ),
+                    PopupMenuItem(value: 'theme', child: Text('Appearance')),
                   ],
                   icon: const Icon(Icons.more_vert),
                 ),
@@ -838,6 +824,155 @@ class _TopBar extends StatelessWidget {
             ),
           ),
           if (busy) const LinearProgressIndicator(minHeight: 2),
+        ],
+      ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SideNav extends StatelessWidget {
+  const _SideNav({required this.section, required this.onSelect});
+
+  final String section;
+  final void Function(String section) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 220,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(22, 28, 12, 24),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Folio', style: Theme.of(context).textTheme.headlineSmall),
+            const SizedBox(height: 36),
+            for (final item in _FolioShellState._primary)
+              _NavButton(
+                label: item.$2,
+                selected: section == item.$1,
+                onTap: () => onSelect(item.$1),
+              ),
+            const Spacer(),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _BottomNav extends StatelessWidget {
+  const _BottomNav({required this.section, required this.onSelect});
+
+  final String section;
+  final void Function(String section) onSelect;
+
+  @override
+  Widget build(BuildContext context) {
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        border: Border(top: BorderSide(color: Theme.of(context).dividerColor)),
+      ),
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Row(
+            children: [
+              for (final item in _FolioShellState._primary)
+                Expanded(
+                  child: _NavButton(
+                    label: item.$2,
+                    selected: section == item.$1,
+                    compact: true,
+                    onTap: () => onSelect(item.$1),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavButton extends StatelessWidget {
+  const _NavButton({
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.compact = false,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = selected
+        ? Theme.of(context).colorScheme.onSurface
+        : Theme.of(context).textTheme.bodyMedium?.color;
+    return Padding(
+      padding: EdgeInsets.symmetric(vertical: compact ? 0 : 2),
+      child: TextButton(
+        onPressed: onTap,
+        style: TextButton.styleFrom(
+          alignment: compact ? Alignment.center : Alignment.centerLeft,
+          foregroundColor: color,
+          backgroundColor: selected
+              ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.06)
+              : Colors.transparent,
+          padding: EdgeInsets.symmetric(
+            horizontal: compact ? 4 : 12,
+            vertical: compact ? 10 : 12,
+          ),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            fontSize: compact ? 12 : 15,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LoadingLedger extends StatelessWidget {
+  const _LoadingLedger();
+
+  @override
+  Widget build(BuildContext context) {
+    final tone = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08);
+    Widget bar(double width, double height) => Container(
+      width: width,
+      height: height,
+      decoration: BoxDecoration(
+        color: tone,
+        borderRadius: BorderRadius.circular(999),
+      ),
+    );
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          bar(120, 12),
+          const SizedBox(height: 18),
+          bar(220, 36),
+          const SizedBox(height: 28),
+          bar(320, 160),
+          const SizedBox(height: 16),
+          Text(
+            'Loading the ledger and exchange rates',
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
         ],
       ),
     );

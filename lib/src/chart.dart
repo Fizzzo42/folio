@@ -71,7 +71,7 @@ class _ReturnPainter extends CustomPainter {
       if (tick < minY - 0.0001 || tick > maxY + 0.0001) continue;
       final y = yOf(tick);
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
-      text.text = TextSpan(text: formatPercent(tick), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+      text.text = TextSpan(text: formatPercent(tick), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
       text.layout();
       text.paint(canvas, Offset(0, y - text.height / 2));
     }
@@ -103,10 +103,10 @@ class _ReturnPainter extends CustomPainter {
 
     final first = formatDate(series.points.first.date);
     final last = formatDate(series.points.last.date);
-    text.text = TextSpan(text: first, style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.text = TextSpan(text: first, style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
     text.layout();
     text.paint(canvas, Offset(plot.left, plot.bottom + 6));
-    text.text = TextSpan(text: last, style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.text = TextSpan(text: last, style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
     text.layout();
     text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
   }
@@ -198,7 +198,7 @@ class _QuotePainter extends CustomPainter {
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
       text.text = TextSpan(
         text: formatQuote(tick.round()),
-        style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'),
+        style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'),
       );
       text.layout(maxWidth: left - 4);
       text.paint(canvas, Offset(0, y - text.height / 2));
@@ -229,10 +229,10 @@ class _QuotePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
 
-    text.text = TextSpan(text: formatDate(prices.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.text = TextSpan(text: formatDate(prices.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
     text.layout();
     text.paint(canvas, Offset(plot.left, plot.bottom + 6));
-    text.text = TextSpan(text: formatDate(prices.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.text = TextSpan(text: formatDate(prices.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
     text.layout();
     text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
   }
@@ -304,7 +304,7 @@ class _ValuePainter extends CustomPainter {
     for (final tick in [minY, maxY]) {
       final y = yOf(tick);
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
-      text.text = TextSpan(text: formatAmount(tick.round()), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+      text.text = TextSpan(text: formatAmount(tick.round()), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
       text.layout(maxWidth: left - 4);
       text.paint(canvas, Offset(0, y - text.height / 2));
     }
@@ -325,10 +325,10 @@ class _ValuePainter extends CustomPainter {
         ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round,
     );
-    text.text = TextSpan(text: formatDate(sampled.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.text = TextSpan(text: formatDate(sampled.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
     text.layout();
     text.paint(canvas, Offset(plot.left, plot.bottom + 6));
-    text.text = TextSpan(text: formatDate(sampled.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SourceSans3'));
+    text.text = TextSpan(text: formatDate(sampled.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
     text.layout();
     text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
   }
