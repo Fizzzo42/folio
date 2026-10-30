@@ -39,6 +39,7 @@ export default {
     if (!type) return response;
     const headers = new Headers(response.headers);
     headers.set('content-type', type);
+    headers.set('cache-control', 'public, max-age=0, must-revalidate');
     return new Response(response.body, {
       status: response.status,
       statusText: response.statusText,
