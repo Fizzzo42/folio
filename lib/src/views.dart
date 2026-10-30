@@ -35,19 +35,20 @@ class OverviewView extends StatelessWidget {
     final irr = session.irrCombined();
     final realized = session.gains.total(session.gains.fifo, base);
 
-    final heroStyle = Theme.of(context).textTheme.headlineLarge?.copyWith(
-      color: Theme.of(context).colorScheme.onSurface,
-    );
+    final onHero = Colors.white.withValues(alpha: 0.72);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 12, 28, 56),
+      padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
       children: [
-        Text(
-          session.sample ? 'A worked example' : 'Your ledger',
-          style: Theme.of(context).textTheme.labelMedium,
-        ),
-        const SizedBox(height: 8),
+        if (session.sample)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 16),
+            child: Text(
+              'A sample is open. Use Open or Import a statement when you want your own file.',
+              style: Theme.of(context).textTheme.bodyMedium,
+            ),
+          ),
         Text(session.label, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Text(
           '$base · ${client.securities.length} securities · ${client.accounts.length} accounts',
           style: Theme.of(context).textTheme.bodyMedium,
@@ -56,28 +57,52 @@ class OverviewView extends StatelessWidget {
           const SizedBox(height: 16),
           for (final warning in session.warnings) _Note(text: warning),
         ],
-        const SizedBox(height: 36),
-        Text('Portfolio value', style: Theme.of(context).textTheme.bodyMedium),
-        const SizedBox(height: 6),
-        total == null
-            ? Text('—', style: heroStyle)
-            : AnimatedAmount(cents: total, style: heroStyle),
-        const SizedBox(height: 8),
-        Text(
-          'Cash and holdings in $base, using ECB rates.',
-          style: Theme.of(context).textTheme.bodySmall,
+        const SizedBox(height: 18),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(28),
+            gradient: folioAccent,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'PORTFOLIO VALUE',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(color: onHero),
+              ),
+              const SizedBox(height: 8),
+              total == null
+                  ? Text(
+                      '—',
+                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(color: Colors.white),
+                    )
+                  : AnimatedAmount(
+                      cents: total,
+                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(color: Colors.white),
+                    ),
+              const SizedBox(height: 10),
+              Text(
+                formatPercent(performance?.ttwror),
+                style: TextStyle(
+                  fontFamily: 'SpaceGrotesk',
+                  fontSize: 22,
+                  fontWeight: FontWeight.w600,
+                  color: (performance?.ttwror ?? 0) < 0 ? folioLoss : folioGain,
+                ),
+              ),
+              const SizedBox(height: 16),
+              Text(formatAmount(cash), style: const TextStyle(color: Colors.white, fontFamily: 'Manrope', fontWeight: FontWeight.w700, fontSize: 16)),
+              Text('Cash · $base', style: TextStyle(color: onHero, fontSize: 12)),
+            ],
+          ),
         ),
-        const SizedBox(height: 28),
+        const SizedBox(height: 16),
         Wrap(
-          spacing: 28,
-          runSpacing: 18,
+          spacing: 12,
+          runSpacing: 12,
           children: [
-            _QuietStat(
-              label: 'Cash · $base',
-              value: formatAmount(cash),
-              detail:
-                  '${client.accounts.where((a) => a.currency == base).length} accounts',
-            ),
             _QuietStat(
               label: 'Return',
               value: formatPercent(performance?.ttwror),
@@ -107,7 +132,7 @@ class OverviewView extends StatelessWidget {
             ),
           ],
         ),
-        const SizedBox(height: 40),
+        const SizedBox(height: 28),
         Text('Performance', style: Theme.of(context).textTheme.titleLarge),
         const SizedBox(height: 6),
         Text(
@@ -234,65 +259,73 @@ class _QuietStat extends StatelessWidget {
 }
 
 class LibraryView extends StatelessWidget {
-  const LibraryView({super.key, required this.onOpen});
+  const LibraryView({super.key, required this.onOpen, this.insights = false});
 
   final void Function(String section) onOpen;
+  final bool insights;
 
   @override
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(28, 12, 28, 56),
       children: [
-        Text('Library', style: Theme.of(context).textTheme.headlineMedium),
+        Text(
+          insights ? 'Insights' : 'More',
+          style: Theme.of(context).textTheme.headlineMedium,
+        ),
         const SizedBox(height: 8),
         Text(
-          'The portfolio screen answers what you hold and how it did. Everything else is here, unchanged.',
+          insights
+              ? 'Reports you open when you want the detail. Home already shows the total, the chart, and what you hold.'
+              : 'The ledger itself: accounts, securities, prices, and the file structure. Import and export stay in the top bar.',
           style: Theme.of(context).textTheme.bodyMedium,
         ),
         const SizedBox(height: 32),
-        const _LibraryHeading('Reports'),
-        _LibraryLink(
-          label: 'Assets',
-          detail: 'Statement of assets, valued in the base currency.',
-          onTap: () => onOpen('assets'),
-        ),
-        _LibraryLink(
-          label: 'Allocation',
-          detail: 'Taxonomy pie and the rebalancing table.',
-          onTap: () => onOpen('allocation'),
-        ),
-        _LibraryLink(
-          label: 'Payments',
-          detail: 'Dividends, interest, taxes, and fees for one year.',
-          onTap: () => onOpen('payments'),
-        ),
-        _LibraryLink(
-          label: 'Trades',
-          detail: 'Realized gain on each closed sale and delivery.',
-          onTap: () => onOpen('trades'),
-        ),
-        const SizedBox(height: 28),
-        const _LibraryHeading('The book'),
-        _LibraryLink(
-          label: 'Accounts',
-          detail: 'Cash balances and the transactions on each account.',
-          onTap: () => onOpen('accounts'),
-        ),
-        _LibraryLink(
-          label: 'Securities',
-          detail: 'Names, identifiers, and quote charts.',
-          onTap: () => onOpen('securities'),
-        ),
-        _LibraryLink(
-          label: 'Prices',
-          detail: 'Edit a historic quote.',
-          onTap: () => onOpen('prices'),
-        ),
-        _LibraryLink(
-          label: 'Structure',
-          detail: 'Dashboards, classifications, plans, and attributes.',
-          onTap: () => onOpen('structure'),
-        ),
+        if (insights) ...[
+          const _LibraryHeading('Reports'),
+          _LibraryLink(
+            label: 'Assets',
+            detail: 'Statement of assets, valued in the base currency.',
+            onTap: () => onOpen('assets'),
+          ),
+          _LibraryLink(
+            label: 'Allocation',
+            detail: 'Taxonomy pie and the rebalancing table.',
+            onTap: () => onOpen('allocation'),
+          ),
+          _LibraryLink(
+            label: 'Payments',
+            detail: 'Dividends, interest, taxes, and fees for one year.',
+            onTap: () => onOpen('payments'),
+          ),
+          _LibraryLink(
+            label: 'Trades',
+            detail: 'Realized gain on each closed sale and delivery.',
+            onTap: () => onOpen('trades'),
+          ),
+        ] else ...[
+          const _LibraryHeading('The book'),
+          _LibraryLink(
+            label: 'Accounts',
+            detail: 'Cash balances and the transactions on each account.',
+            onTap: () => onOpen('accounts'),
+          ),
+          _LibraryLink(
+            label: 'Securities',
+            detail: 'Names, identifiers, and quote charts.',
+            onTap: () => onOpen('securities'),
+          ),
+          _LibraryLink(
+            label: 'Prices',
+            detail: 'Edit a historic quote.',
+            onTap: () => onOpen('prices'),
+          ),
+          _LibraryLink(
+            label: 'Structure',
+            detail: 'Dashboards, classifications, plans, and attributes.',
+            onTap: () => onOpen('structure'),
+          ),
+        ],
       ],
     );
   }
@@ -957,7 +990,7 @@ class _HoldingsPreview extends StatelessWidget {
             alignment: Alignment.centerLeft,
             child: TextButton(
               onPressed: onOpen,
-              child: const Text('All holdings'),
+              child: const Text('Holdings'),
             ),
           ),
         ],

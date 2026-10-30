@@ -16,7 +16,7 @@ class ThemeModeController extends Notifier<ThemeMode> {
       final next = _parse(prefs.getString(_key));
       if (state != next) state = next;
     });
-    return ThemeMode.system;
+    return ThemeMode.dark;
   }
 
   Future<void> setMode(ThemeMode mode) async {
@@ -33,7 +33,7 @@ class ThemeModeController extends Notifier<ThemeMode> {
     return switch (raw) {
       'light' => ThemeMode.light,
       'dark' => ThemeMode.dark,
-      _ => ThemeMode.system,
+      _ => ThemeMode.dark,
     };
   }
 }

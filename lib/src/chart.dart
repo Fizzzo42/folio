@@ -13,17 +13,27 @@ class ReturnChart extends StatelessWidget {
     if (series.points.length < 2) {
       return const SizedBox(height: 180, child: Center(child: Text('Not enough dates to draw a return.')));
     }
+    final line = Theme.of(context).colorScheme.primary;
+    final label = Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7);
     return SizedBox(
       height: 220,
-      child: CustomPaint(
-        painter: _ReturnPainter(
-          series: series,
-          line: Theme.of(context).colorScheme.primary,
-          fill: Theme.of(context).colorScheme.primary.withValues(alpha: 0.16),
-          grid: Theme.of(context).dividerColor,
-          label: Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.7),
-        ),
-        child: const SizedBox.expand(),
+      child: TweenAnimationBuilder<double>(
+        tween: Tween(begin: 0, end: 1),
+        duration: const Duration(milliseconds: 900),
+        curve: Curves.easeOutCubic,
+        builder: (context, progress, _) {
+          return CustomPaint(
+            painter: _ReturnPainter(
+              series: series,
+              line: line,
+              fill: line.withValues(alpha: 0.28),
+              grid: Theme.of(context).dividerColor,
+              label: label,
+              progress: progress,
+            ),
+            child: const SizedBox.expand(),
+          );
+        },
       ),
     );
   }
@@ -36,6 +46,7 @@ class _ReturnPainter extends CustomPainter {
     required this.fill,
     required this.grid,
     required this.label,
+    this.progress = 1,
   });
 
   final PerformanceSeries series;
@@ -43,6 +54,7 @@ class _ReturnPainter extends CustomPainter {
   final Color fill;
   final Color grid;
   final Color label;
+  final double progress;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -71,14 +83,15 @@ class _ReturnPainter extends CustomPainter {
       if (tick < minY - 0.0001 || tick > maxY + 0.0001) continue;
       final y = yOf(tick);
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
-      text.text = TextSpan(text: formatPercent(tick), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+      text.text = TextSpan(text: formatPercent(tick), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
       text.layout();
       text.paint(canvas, Offset(0, y - text.height / 2));
     }
 
+    final shown = (values.length * progress).ceil().clamp(2, values.length);
     final path = Path();
     final fillPath = Path();
-    for (var i = 0; i < values.length; i++) {
+    for (var i = 0; i < shown; i++) {
       final point = Offset(xOf(i), yOf(values[i]));
       if (i == 0) {
         path.moveTo(point.dx, point.dy);
@@ -89,7 +102,7 @@ class _ReturnPainter extends CustomPainter {
         fillPath.lineTo(point.dx, point.dy);
       }
     }
-    fillPath.lineTo(xOf(values.length - 1), plot.bottom);
+    fillPath.lineTo(xOf(shown - 1), plot.bottom);
     fillPath.close();
     canvas.drawPath(fillPath, Paint()..color = fill);
     canvas.drawPath(
@@ -103,16 +116,17 @@ class _ReturnPainter extends CustomPainter {
 
     final first = formatDate(series.points.first.date);
     final last = formatDate(series.points.last.date);
-    text.text = TextSpan(text: first, style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+    text.text = TextSpan(text: first, style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
     text.layout();
     text.paint(canvas, Offset(plot.left, plot.bottom + 6));
-    text.text = TextSpan(text: last, style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+    text.text = TextSpan(text: last, style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
     text.layout();
     text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
   }
 
   @override
-  bool shouldRepaint(covariant _ReturnPainter oldDelegate) => oldDelegate.series != series || oldDelegate.line != line;
+  bool shouldRepaint(covariant _ReturnPainter oldDelegate) =>
+      oldDelegate.series != series || oldDelegate.line != line || oldDelegate.progress != progress;
 }
 
 class QuoteChart extends StatelessWidget {
@@ -198,7 +212,7 @@ class _QuotePainter extends CustomPainter {
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
       text.text = TextSpan(
         text: formatQuote(tick.round()),
-        style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'),
+        style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'),
       );
       text.layout(maxWidth: left - 4);
       text.paint(canvas, Offset(0, y - text.height / 2));
@@ -229,10 +243,10 @@ class _QuotePainter extends CustomPainter {
         ..strokeJoin = StrokeJoin.round,
     );
 
-    text.text = TextSpan(text: formatDate(prices.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+    text.text = TextSpan(text: formatDate(prices.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
     text.layout();
     text.paint(canvas, Offset(plot.left, plot.bottom + 6));
-    text.text = TextSpan(text: formatDate(prices.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+    text.text = TextSpan(text: formatDate(prices.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
     text.layout();
     text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
   }
@@ -304,7 +318,7 @@ class _ValuePainter extends CustomPainter {
     for (final tick in [minY, maxY]) {
       final y = yOf(tick);
       canvas.drawLine(Offset(plot.left, y), Offset(plot.right, y), gridPaint);
-      text.text = TextSpan(text: formatAmount(tick.round()), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+      text.text = TextSpan(text: formatAmount(tick.round()), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
       text.layout(maxWidth: left - 4);
       text.paint(canvas, Offset(0, y - text.height / 2));
     }
@@ -325,10 +339,10 @@ class _ValuePainter extends CustomPainter {
         ..strokeWidth = 2.2
         ..strokeJoin = StrokeJoin.round,
     );
-    text.text = TextSpan(text: formatDate(sampled.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+    text.text = TextSpan(text: formatDate(sampled.first.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
     text.layout();
     text.paint(canvas, Offset(plot.left, plot.bottom + 6));
-    text.text = TextSpan(text: formatDate(sampled.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'Outfit'));
+    text.text = TextSpan(text: formatDate(sampled.last.date), style: TextStyle(color: label, fontSize: 11, fontFamily: 'SpaceGrotesk'));
     text.layout();
     text.paint(canvas, Offset(plot.right - text.width, plot.bottom + 6));
   }

@@ -22,11 +22,20 @@ void main() {
   }
 
   Future<void> open(WidgetTester tester, String label) async {
-    const primary = {'Portfolio', 'Holdings', 'Activity', 'Library'};
-    if (!primary.contains(label)) {
-      await tester.tap(find.text('Library').first);
+    const insights = {'Assets', 'Allocation', 'Payments', 'Trades'};
+    const book = {'Accounts', 'Securities', 'Prices', 'Structure'};
+    if (insights.contains(label)) {
+      await tester.tap(find.text('Insights').first);
       await tester.pumpAndSettle();
       await tester.scrollUntilVisible(find.text(label), 240);
+    } else if (book.contains(label)) {
+      await tester.tap(find.text('More').first);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text(label), 240);
+    } else if (label == 'Holdings') {
+      await tester.tap(find.text('Home').first);
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Holdings'), 240);
     }
     await tester.tap(find.text(label).first);
     await tester.pumpAndSettle();

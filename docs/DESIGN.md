@@ -1,32 +1,23 @@
 # Folio interface
 
-The ledger still answers the same questions. The screen no longer gives every question the same weight.
+Opening Folio should feel like opening a broker app you chose, not a spreadsheet that learned rounded corners.
 
-## Direction
+## Identity
 
-The visual language follows the current catalogue work on [Designeer](https://designeer.xyz/) (Interface, Mobile app, Motion), in particular the restraint in Emil Kowalski, raf, and Ramin Nasibov: a lot of empty space, one type family for the interface and a serif only for the big figure, almost no color except the gain and the loss, a soft blur on the bar, and a short ease-out when the page changes.
+Space Grotesk carries the portfolio figure and the wordmark. It is geometric and a little sharp, closer to a product mark than to a bank statement. Manrope carries everything you read. Both ship with the app.
 
-Light mode is warm paper (`#F4F1EA`) and ink (`#161513`). Dark mode is near-black (`#0C0C0B`) and the same ink lifted. Green is reserved for a positive figure and the performance line. Buttons are ink, not a brand color. Outfit is the interface face. Fraunces is only the portfolio value.
+The field is night navy (`#070A12`). A violet-to-cyan gradient is the one loud surface: the value card. Gains are mint, losses are coral. Light mode keeps that same accent on a cool white, so the app does not become a different product when the room is bright. Dark is the default until you choose otherwise under More → Appearance.
 
-Motion is finite: the portfolio value counts up once, and a page fades in over 280ms. Nothing loops, so the interface can sit still.
+The mark is a rounded F on that gradient. The same mark is the install icon and the splash behind the first frame.
 
-## What stays in front
+## How it is arranged
 
-Portfolio, Holdings, and Activity. Portfolio is the total, the return, the chart, and a short list of the largest positions. That is the screen a person opens the app to see.
+Home is the only screen you need on a normal day: the value, the return, the chart, and the holdings. Activity is the second tab, the things that happened.
 
-## What moved into Library, and why
+Insights holds the reports: statement of assets, allocation, the payments calendar, and realized trades. More holds the book: accounts, securities, the price editor, and structure (dashboards, classifications, plans, attributes). Import, export, samples, and appearance stay in the top bar.
 
-These screens are unchanged. They are one step away because they are tools, not the daily glance.
+A sample portfolio is what you see if nothing is saved yet. The home screen says so, and Open or Import a statement replaces it. A saved ledger still loads on the next visit.
 
-| Screen | Why it left the main rail |
-| --- | --- |
-| Assets | A full statement of assets is a report you open, not the home view. The total on Portfolio is the same money. |
-| Allocation | Rebalancing is a decision, not a glance. |
-| Payments | The calendar is useful at tax time and when a dividend is due. It is not the portfolio. |
-| Trades | Realized gain per close is a report. Activity still lists the trades themselves. |
-| Accounts | Cash detail. Portfolio already shows the cash total. |
-| Securities | Search and quote charts. Holdings already names what is owned. |
-| Prices | Editing a historic quote is maintenance. |
-| Structure | Dashboards, classifications, plans, and custom attributes are the file's machinery. |
+## Motion
 
-Import, export, quote keys, samples, and appearance stay in the top bar (Open, Record, Samples, More). Appearance switches light, dark, or the system theme.
+The value counts up once. The return line draws itself once. Pages cross-fade. Nothing loops, so the screen can sit still.

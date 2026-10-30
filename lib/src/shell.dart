@@ -29,10 +29,10 @@ class _FolioShellState extends ConsumerState<FolioShell> {
   bool _busy = false;
 
   static const _primary = [
-    ('overview', 'Portfolio'),
-    ('holdings', 'Holdings'),
+    ('overview', 'Home'),
     ('activity', 'Activity'),
-    ('library', 'Library'),
+    ('insights', 'Insights'),
+    ('more', 'More'),
   ];
 
   @override
@@ -68,7 +68,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
               session: session,
               onBookPlans: _bookPlans,
             ),
-            'library' => LibraryView(onOpen: open),
+            'insights' => LibraryView(onOpen: open, insights: true),
+            'more' => LibraryView(onOpen: open),
             _ => OverviewView(session: session, onOpen: open),
           };
           final stage = AnimatedSwitcher(
@@ -832,6 +833,37 @@ class _TopBar extends StatelessWidget {
   }
 }
 
+class _Mark extends StatelessWidget {
+  const _Mark();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: 36,
+      height: 36,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [folioViolet, folioCyan],
+        ),
+      ),
+      child: const Text(
+        'F',
+        style: TextStyle(
+          fontFamily: 'SpaceGrotesk',
+          fontWeight: FontWeight.w700,
+          fontSize: 18,
+          color: Colors.white,
+          height: 1,
+        ),
+      ),
+    );
+  }
+}
+
 class _SideNav extends StatelessWidget {
   const _SideNav({required this.section, required this.onSelect});
 
@@ -847,7 +879,13 @@ class _SideNav extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Folio', style: Theme.of(context).textTheme.headlineSmall),
+            Row(
+              children: [
+                const _Mark(),
+                const SizedBox(width: 10),
+                Text('Folio', style: Theme.of(context).textTheme.headlineSmall),
+              ],
+            ),
             const SizedBox(height: 36),
             for (final item in _FolioShellState._primary)
               _NavButton(
@@ -922,10 +960,8 @@ class _NavButton extends StatelessWidget {
         onPressed: onTap,
         style: TextButton.styleFrom(
           alignment: compact ? Alignment.center : Alignment.centerLeft,
-          foregroundColor: color,
-          backgroundColor: selected
-              ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.06)
-              : Colors.transparent,
+          foregroundColor: selected ? Colors.white : color,
+          backgroundColor: selected ? folioViolet : Colors.transparent,
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 4 : 12,
             vertical: compact ? 10 : 12,

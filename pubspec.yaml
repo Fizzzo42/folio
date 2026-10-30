@@ -67,6 +67,12 @@ flutter:
     - assets/samples/
     - assets/ecb/eurofxref.csv
   fonts:
+    - family: SpaceGrotesk
+      fonts:
+        - asset: assets/fonts/SpaceGrotesk-Variable.ttf
+    - family: Manrope
+      fonts:
+        - asset: assets/fonts/Manrope-Variable.ttf
     - family: Outfit
       fonts:
         - asset: assets/fonts/Outfit-Variable.ttf
