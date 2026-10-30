@@ -1,23 +1,21 @@
 # Folio interface
 
-Opening Folio should feel like opening a broker app you chose, not a spreadsheet that learned rounded corners.
+The first screen is a welcome, not a spreadsheet. After that, home is one number, a chart, and the things you hold.
 
 ## Identity
 
-Space Grotesk carries the portfolio figure and the wordmark. It is geometric and a little sharp, closer to a product mark than to a bank statement. Manrope carries everything you read. Both ship with the app.
+Syne is the display face: wide, a little fashion, nothing like a brokerage statement. Sora is the reading face. The field is plum-black (`#120C14`). Apricot (`#FF7A59`) and gold (`#FFC857`) are the only loud colors, used on the mark, the add button, and the chart. Mint and rose are reserved for gains and losses.
 
-The field is night navy (`#070A12`). A violet-to-cyan gradient is the one loud surface: the value card. Gains are mint, losses are coral. Light mode keeps that same accent on a cool white, so the app does not become a different product when the room is bright. Dark is the default until you choose otherwise under More → Appearance.
+Dark is the default. Light mode keeps the same apricot on warm paper, so the app does not become a different product.
 
-The mark is a rounded F on that gradient. The same mark is the install icon and the splash behind the first frame.
+On a wide screen the interface sits in a centered, rounded window. On a phone it is full-bleed, with a bottom bar and one add button.
 
-## How it is arranged
+## First open
 
-Home is the only screen you need on a normal day: the value, the return, the chart, and the holdings. Activity is the second tab, the things that happened.
+If nothing is saved yet, Folio asks how to begin: try the demo, start an empty euro portfolio, or import a file. A portfolio that is already on the device opens straight away.
 
-Insights holds the reports: statement of assets, allocation, the payments calendar, and realized trades. More holds the book: accounts, securities, the price editor, and structure (dashboards, classifications, plans, attributes). Import, export, samples, and appearance stay in the top bar.
+## Home
 
-A sample portfolio is what you see if nothing is saved yet. The home screen says so, and Open or Import a statement replaces it. A saved ledger still loads on the next visit.
+The total is the only large figure. Cash sits under it. The chart has 1W, 1M, 1Y, and All. Holdings are rows with an initial and a small price line. IRR, drawdown, dividends, and realized gain stay behind Details.
 
-## Motion
-
-The value counts up once. The return line draws itself once. Pages cross-fade. Nothing loops, so the screen can sit still.
+Activity is the second tab. Insights holds the reports. More holds accounts, securities, prices, and structure. Import, export, samples, and appearance live in the single menu. Adding a transaction is the floating button.

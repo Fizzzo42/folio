@@ -35,158 +35,39 @@ class OverviewView extends StatelessWidget {
     final irr = session.irrCombined();
     final realized = session.gains.total(session.gains.fifo, base);
 
-    final onHero = Colors.white.withValues(alpha: 0.72);
     return ListView(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 40),
+      padding: EdgeInsets.fromLTRB(24, 8, 24, MediaQuery.sizeOf(context).width < 980 ? 24 : 36),
       children: [
-        if (session.sample)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 16),
-            child: Text(
-              'A sample is open. Use Open or Import a statement when you want your own file.',
-              style: Theme.of(context).textTheme.bodyMedium,
-            ),
-          ),
-        Text(session.label, style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 4),
-        Text(
-          '$base · ${client.securities.length} securities · ${client.accounts.length} accounts',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
         if (session.warnings.isNotEmpty) ...[
           const SizedBox(height: 16),
           for (final warning in session.warnings) _Note(text: warning),
         ],
-        const SizedBox(height: 18),
-        Container(
-          width: double.infinity,
-          padding: const EdgeInsets.fromLTRB(22, 22, 22, 20),
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(28),
-            gradient: folioAccent,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'PORTFOLIO VALUE',
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(color: onHero),
+        const SizedBox(height: 8),
+        Text('Total', style: Theme.of(context).textTheme.labelMedium),
+        const SizedBox(height: 8),
+        total == null
+            ? Text('—', style: Theme.of(context).textTheme.headlineLarge)
+            : AnimatedAmount(
+                cents: total,
+                style: Theme.of(context).textTheme.headlineLarge,
               ),
-              const SizedBox(height: 8),
-              total == null
-                  ? Text(
-                      '—',
-                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(color: Colors.white),
-                    )
-                  : AnimatedAmount(
-                      cents: total,
-                      style: Theme.of(context).textTheme.headlineLarge?.copyWith(color: Colors.white),
-                    ),
-              const SizedBox(height: 10),
-              Text(
-                formatPercent(performance?.ttwror),
-                style: TextStyle(
-                  fontFamily: 'SpaceGrotesk',
-                  fontSize: 22,
-                  fontWeight: FontWeight.w600,
-                  color: (performance?.ttwror ?? 0) < 0 ? folioLoss : folioGain,
-                ),
-              ),
-              const SizedBox(height: 16),
-              Text(formatAmount(cash), style: const TextStyle(color: Colors.white, fontFamily: 'Manrope', fontWeight: FontWeight.w700, fontSize: 16)),
-              Text('Cash · $base', style: TextStyle(color: onHero, fontSize: 12)),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: [
-            _QuietStat(
-              label: 'Return',
-              value: formatPercent(performance?.ttwror),
-              detail: performance == null
-                  ? 'No $base history'
-                  : '${formatPercent(performance.ttwrorAnnualized)} annualized',
-              tone: performance?.ttwror,
-            ),
-            _QuietStat(
-              label: 'IRR',
-              value: formatPercent(irr),
-              detail: performance == null
-                  ? 'Needs a start and an end'
-                  : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)}',
-              tone: irr,
-            ),
-            _QuietStat(
-              label: 'Dividends',
-              value: formatAmount(dividends),
-              detail: 'Net, in $base',
-            ),
-            _QuietStat(
-              label: 'Realized',
-              value: formatAmount(realized, signed: true),
-              detail: 'FIFO, in $base',
-              tone: realized.toDouble(),
-            ),
+        const SizedBox(height: 8),
+        Text(formatAmount(cash)),
+        Text('Cash in $base', style: Theme.of(context).textTheme.bodySmall),
+        const SizedBox(height: 20),
+        _RangeChart(series: performance),
+        const SizedBox(height: 12),
+        _DetailsFold(
+          irr: irr,
+          performance: performance,
+          dividends: dividends,
+          realized: realized,
+          base: base,
+          extra: [
+            for (final series in session.series.where((s) => s.currency != base))
+              '${series.currency} return ${formatPercent(series.ttwror)}',
           ],
         ),
-        const SizedBox(height: 28),
-        Text('Performance', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 6),
-        Text(
-          performance == null || performance.points.length < 2
-              ? 'Each day is linked from the previous close, with deposits treated as external flows.'
-              : '${formatDate(performance.points.first.date)} – ${formatDate(performance.points.last.date)}',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 12),
-        performance == null || performance.points.length < 2
-            ? Text(
-                performance == null || performance.warnings.isEmpty
-                    ? 'Nothing in this currency yet.'
-                    : performance.warnings.join(' '),
-              )
-            : Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ReturnChart(series: performance),
-                  const SizedBox(height: 20),
-                  Text(
-                    'Market value',
-                    style: Theme.of(context).textTheme.titleSmall,
-                  ),
-                  const SizedBox(height: 8),
-                  ValueChart(series: performance),
-                  if (performance.warnings.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      performance.warnings.join(' '),
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                ],
-              ),
-        if (session.series.where((s) => s.currency != base).isNotEmpty) ...[
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 12,
-            children: [
-              for (final series in session.series.where(
-                (s) => s.currency != base,
-              ))
-                MetricCard(
-                  label: 'Time-weighted return · ${series.currency}',
-                  value: formatPercent(series.ttwror),
-                  detail:
-                      'Ending value ${formatAmount(series.points.last.value, currency: series.currency)}',
-                  tone: series.ttwror,
-                ),
-            ],
-          ),
-        ],
         const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, constraints) {
@@ -219,41 +100,161 @@ class OverviewView extends StatelessWidget {
   }
 }
 
-class _QuietStat extends StatelessWidget {
-  const _QuietStat({
-    required this.label,
-    required this.value,
-    required this.detail,
-    this.tone,
-  });
+class _RangeChart extends StatefulWidget {
+  const _RangeChart({required this.series});
 
-  final String label;
-  final String value;
-  final String detail;
-  final num? tone;
+  final PerformanceSeries? series;
+
+  @override
+  State<_RangeChart> createState() => _RangeChartState();
+}
+
+class _RangeChartState extends State<_RangeChart> {
+  String _range = '1Y';
+
+  List<PerformancePoint> _points() {
+    final series = widget.series;
+    if (series == null) return const [];
+    final points = series.points;
+    if (points.length < 2 || _range == 'All') return points;
+    final end = points.last.date;
+    final start = switch (_range) {
+      '1W' => end.subtract(const Duration(days: 7)),
+      '1M' => DateTime.utc(end.year, end.month - 1, end.day),
+      '1Y' => DateTime.utc(end.year - 1, end.month, end.day),
+      _ => null,
+    };
+    if (start == null) return points;
+    final filtered = points.where((point) => !point.date.isBefore(start)).toList();
+    return filtered.length >= 2 ? filtered : points;
+  }
+
+  double _windowReturn(List<PerformancePoint> points) {
+    if (points.length < 2) return points.isEmpty ? 0 : points.last.accumulated;
+    final start = 1 + points.first.accumulated;
+    final end = 1 + points.last.accumulated;
+    if (start == 0) return points.last.accumulated - points.first.accumulated;
+    return end / start - 1;
+  }
 
   @override
   Widget build(BuildContext context) {
-    return SizedBox(
-      width: 160,
+    final points = _points();
+    final gain = _windowReturn(points);
+    return Container(
+      padding: const EdgeInsets.fromLTRB(8, 18, 8, 8),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(32),
+        color: Theme.of(context).colorScheme.surface.withValues(alpha: 0.55),
+        border: Border.all(color: Theme.of(context).dividerColor),
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(label, style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: Theme.of(context).textTheme.titleLarge?.copyWith(
-              color: tone == null
-                  ? null
-                  : gainColor(context, tone!),
-              fontFeatures: const [FontFeature.tabularFigures()],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  formatPercent(gain),
+                  style: TextStyle(
+                    fontFamily: 'Syne',
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    color: gain < 0 ? folioLoss : folioGain,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    for (final range in ['1W', '1M', '1Y', 'All'])
+                      ChoiceChip(
+                        label: Text(range),
+                        selected: _range == range,
+                        onSelected: (_) => setState(() => _range = range),
+                        visualDensity: VisualDensity.compact,
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 4),
-          Text(detail, style: Theme.of(context).textTheme.bodySmall),
+          if (points.length < 2)
+            const Padding(
+              padding: EdgeInsets.all(24),
+              child: Text('Not enough dates for this range.'),
+            )
+          else
+            ReturnChart(
+              height: MediaQuery.sizeOf(context).width < 500 ? 132 : 220,
+              series: PerformanceSeries(
+                currency: widget.series!.currency,
+                points: points,
+                warnings: widget.series!.warnings,
+              ),
+            ),
         ],
       ),
+    );
+  }
+}
+
+class _DetailsFold extends StatefulWidget {
+  const _DetailsFold({
+    required this.irr,
+    required this.performance,
+    required this.dividends,
+    required this.realized,
+    required this.base,
+    this.extra = const [],
+  });
+
+  final double? irr;
+  final PerformanceSeries? performance;
+  final int dividends;
+  final int realized;
+  final String base;
+  final List<String> extra;
+
+  @override
+  State<_DetailsFold> createState() => _DetailsFoldState();
+}
+
+class _DetailsFoldState extends State<_DetailsFold> {
+  bool _open = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final performance = widget.performance;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        TextButton(
+          onPressed: () => setState(() => _open = !_open),
+          child: Text(_open ? 'Hide details' : 'Details'),
+        ),
+        if (_open)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, bottom: 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('IRR ${formatPercent(widget.irr)}'),
+                Text(
+                  performance == null
+                      ? 'Drawdown —'
+                      : 'Drawdown ${formatPercent(performance.maxDrawdown, signed: false)} over ${performance.maxDrawdownDuration} days',
+                ),
+                Text('Dividends ${formatAmount(widget.dividends)} ${widget.base}'),
+                Text('FIFO realized ${formatAmount(widget.realized, signed: true)} ${widget.base}'),
+                for (final line in widget.extra) Text(line),
+              ],
+            ),
+          ),
+      ],
     );
   }
 }
@@ -1036,42 +1037,120 @@ class _HoldingRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final gain = holding.unrealizedGain;
+    final initial = holding.security.label.trim().isEmpty
+        ? '?'
+        : holding.security.label.trim()[0].toUpperCase();
+    final prices = holding.security.prices.map((price) => price.value).toList();
     return ListTile(
-      contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       onTap: () => showSecurityDialog(context, holding.security),
+      leading: CircleAvatar(
+        backgroundColor: _avatarColor(holding.security.label),
+        child: Text(
+          initial,
+          style: const TextStyle(fontFamily: 'Syne', fontWeight: FontWeight.w700, color: folioInk),
+        ),
+      ),
       title: Text(holding.security.label),
       subtitle: Text(
-        '${formatShares(holding.shares)} shares · ${holding.security.currency}${holding.quote == null ? '' : ' · quote ${formatQuote(holding.quote!)}'}',
+        '${formatShares(holding.shares)} shares · ${holding.security.currency}${holding.quote == null ? '' : ' · ${formatQuote(holding.quote!)}'}',
       ),
-      trailing: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 148),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.end,
+      trailing: SizedBox(
+        width: MediaQuery.sizeOf(context).width < 500 ? 136 : 148,
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.end,
           children: [
-            Text(
-              holding.marketValue == null
-                  ? '—'
-                  : formatAmount(
-                      holding.marketValue!,
-                      currency: holding.security.currency,
+            if (prices.length >= 2) _Sparkline(values: prices),
+            const SizedBox(width: 10),
+            Flexible(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Text(
+                    holding.marketValue == null
+                        ? '—'
+                        : formatAmount(holding.marketValue!, currency: holding.security.currency),
+                    textAlign: TextAlign.right,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (gain != null)
+                    Text(
+                      formatAmount(gain, signed: true),
+                      style: TextStyle(color: gainColor(context, gain), fontSize: 12),
                     ),
-              textAlign: TextAlign.right,
-              style: const TextStyle(
-                fontFeatures: [FontFeature.tabularFigures()],
+                ],
               ),
             ),
-            if (gain != null)
-              Text(
-                formatAmount(gain, signed: true),
-                textAlign: TextAlign.right,
-                style: TextStyle(color: gainColor(context, gain), fontSize: 12),
-              ),
           ],
         ),
       ),
     );
   }
+}
+
+Color _avatarColor(String name) {
+  const palette = [
+    Color(0xFFFF7A59),
+    Color(0xFFFFC857),
+    Color(0xFFE36B8A),
+    Color(0xFF7DDE92),
+    Color(0xFFD98A4A),
+  ];
+  return palette[name.hashCode.abs() % palette.length];
+}
+
+class _Sparkline extends StatelessWidget {
+  const _Sparkline({required this.values});
+
+  final List<int> values;
+
+  @override
+  Widget build(BuildContext context) {
+    return CustomPaint(
+      size: const Size(46, 22),
+      painter: _SparkPainter(values: values, color: folioApricot),
+    );
+  }
+}
+
+class _SparkPainter extends CustomPainter {
+  _SparkPainter({required this.values, required this.color});
+
+  final List<int> values;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sample = values.length > 24 ? values.sublist(values.length - 24) : values;
+    var minY = sample.reduce((a, b) => a < b ? a : b);
+    var maxY = sample.reduce((a, b) => a > b ? a : b);
+    if (minY == maxY) {
+      minY -= 1;
+      maxY += 1;
+    }
+    final path = Path();
+    for (var i = 0; i < sample.length; i++) {
+      final x = size.width * i / (sample.length - 1);
+      final y = size.height - (sample[i] - minY) / (maxY - minY) * size.height;
+      if (i == 0) {
+        path.moveTo(x, y);
+      } else {
+        path.lineTo(x, y);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SparkPainter oldDelegate) => oldDelegate.values != values;
 }
 
 class _ActivityTile extends StatelessWidget {

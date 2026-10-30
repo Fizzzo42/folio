@@ -16,6 +16,7 @@ import 'state.dart';
 import 'store.dart';
 import 'theme.dart';
 import 'views.dart';
+import 'welcome.dart';
 
 class FolioShell extends ConsumerStatefulWidget {
   const FolioShell({super.key});
@@ -47,8 +48,22 @@ class _FolioShellState extends ConsumerState<FolioShell> {
           onRetry: () => ref.invalidate(sessionProvider),
         ),
         data: (session) {
+          final welcomed = ref.watch(welcomedProvider);
           void open(String section) {
             setState(() => _section = section);
+          }
+          if (!welcomed && session.sample) {
+            return WelcomeFlow(
+              onDemo: () => ref.read(welcomedProvider.notifier).complete(),
+              onFresh: () async {
+                await ref.read(welcomedProvider.notifier).complete();
+                await ref.read(sessionProvider.notifier).startFresh();
+              },
+              onImport: () async {
+                await ref.read(welcomedProvider.notifier).complete();
+                await _openFile();
+              },
+            );
           }
           final body = switch (_section) {
             'holdings' => HoldingsView(session: session),
@@ -81,33 +96,71 @@ class _FolioShellState extends ConsumerState<FolioShell> {
           final bar = _TopBar(
             session: session,
             busy: _busy,
-            onOpen: _openFile,
-            onRecord: () => showRecordSheet(context, ref),
-            onSample: _openSample,
-            onCsvSample: _importSampleCsv,
             onAction: _more,
           );
+          final shell = Column(
+            children: [
+              bar,
+              Expanded(child: stage),
+              if (!wide) _BottomNav(section: _section, onSelect: open),
+            ],
+          );
           if (!wide) {
-            return Column(
+            return Stack(
               children: [
-                bar,
-                Expanded(child: stage),
-                _BottomNav(section: _section, onSelect: open),
+                shell,
+                Positioned(
+                  right: 12,
+                  bottom: 10,
+                  child: FloatingActionButton(
+                    tooltip: 'Record',
+                    onPressed: _busy ? null : () => showRecordSheet(context, ref),
+                    child: const Icon(Icons.add),
+                  ),
+                ),
               ],
             );
           }
-          return Row(
-            children: [
-              _SideNav(section: _section, onSelect: open),
-              Expanded(
-                child: Column(
-                  children: [
-                    bar,
-                    Expanded(child: stage),
-                  ],
+          final dark = Theme.of(context).brightness == Brightness.dark;
+          return DecoratedBox(
+            decoration: BoxDecoration(
+              gradient: RadialGradient(
+                center: const Alignment(-0.4, -0.9),
+                radius: 1.3,
+                colors: dark
+                    ? const [Color(0xFF4A2A22), folioNight]
+                    : const [Color(0xFFFFD2BE), Color(0xFFE7D5C6)],
+              ),
+            ),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(28),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 1180),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(36),
+                    child: Material(
+                      color: Theme.of(context).scaffoldBackgroundColor,
+                      child: SizedBox(
+                        height: MediaQuery.sizeOf(context).height - 56,
+                        child: Row(
+                          children: [
+                            _SideNav(
+                              section: _section,
+                              onSelect: open,
+                              onRecord: _busy
+                                  ? null
+                                  : () => showRecordSheet(context, ref),
+                            ),
+                            Expanded(child: shell),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
-            ],
+            ),
           );
         },
       ),
@@ -162,7 +215,63 @@ class _FolioShellState extends ConsumerState<FolioShell> {
         await _bookPlans();
       case 'theme':
         await _editAppearance();
+      case 'open':
+        await _openFile();
+      case 'samples':
+        await _showSamples();
     }
+  }
+
+  Future<void> _showSamples() async {
+    final choice = await showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Samples'),
+        children: [
+          for (final item in const [
+            ('performance', 'Performance snapshot'),
+            ('basf', 'BASF cash account'),
+            ('taxonomy', 'Taxonomy cases'),
+            ('dividend', 'Dividend ex-date XML'),
+            ('protobuf', 'Protobuf dividend'),
+            ('csv', 'Broker CSV'),
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(context, item.$1),
+              child: Text(item.$2),
+            ),
+        ],
+      ),
+    );
+    if (choice == null) return;
+    if (choice == 'csv') {
+      await _importSampleCsv();
+      return;
+    }
+    const samples = {
+      'performance': (
+        'assets/samples/client_performance_snapshot.xml',
+        'Sample · performance snapshot',
+      ),
+      'basf': (
+        'assets/samples/account_performance_tax_refund.xml',
+        'Sample · BASF cash account',
+      ),
+      'taxonomy': (
+        'assets/samples/classification_test_case.xml',
+        'Sample · taxonomy cases',
+      ),
+      'dividend': (
+        'assets/samples/client69.xml',
+        'Sample · dividend ex-date',
+      ),
+      'protobuf': (
+        'assets/samples/client69.binary.portfolio',
+        'Sample · protobuf dividend',
+      ),
+    };
+    final sample = samples[choice];
+    if (sample != null) await _openSample(sample.$1, sample.$2);
   }
 
   Future<void> _editAppearance() async {
@@ -676,19 +785,11 @@ class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.session,
     required this.busy,
-    required this.onOpen,
-    required this.onRecord,
-    required this.onSample,
-    required this.onCsvSample,
     required this.onAction,
   });
 
   final Session session;
   final bool busy;
-  final VoidCallback onOpen;
-  final VoidCallback onRecord;
-  final void Function(String asset, String label) onSample;
-  final VoidCallback onCsvSample;
   final void Function(String action) onAction;
 
   @override
@@ -708,76 +809,17 @@ class _TopBar extends StatelessWidget {
               children: [
                 Expanded(
                   child: Text(
-                    session.sample
-                        ? '${session.label} · not your data'
-                        : session.label,
+                    session.label,
                     overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                PopupMenuButton<String>(
-                  tooltip: 'Samples',
-                  onSelected: (value) {
-                    if (value == 'csv') {
-                      onCsvSample();
-                      return;
-                    }
-                    const samples = {
-                      'performance': (
-                        'assets/samples/client_performance_snapshot.xml',
-                        'Sample · performance snapshot',
-                      ),
-                      'basf': (
-                        'assets/samples/account_performance_tax_refund.xml',
-                        'Sample · BASF cash account',
-                      ),
-                      'taxonomy': (
-                        'assets/samples/classification_test_case.xml',
-                        'Sample · taxonomy cases',
-                      ),
-                      'dividend': (
-                        'assets/samples/client69.xml',
-                        'Sample · dividend ex-date',
-                      ),
-                      'protobuf': (
-                        'assets/samples/client69.binary.portfolio',
-                        'Sample · protobuf dividend',
-                      ),
-                    };
-                    final sample = samples[value];
-                    if (sample != null) onSample(sample.$1, sample.$2);
-                  },
-                  itemBuilder: (context) => const [
-                    PopupMenuItem(
-                      value: 'performance',
-                      child: Text('Performance snapshot'),
-                    ),
-                    PopupMenuItem(
-                      value: 'basf',
-                      child: Text('BASF cash account'),
-                    ),
-                    PopupMenuItem(
-                      value: 'taxonomy',
-                      child: Text('Taxonomy cases'),
-                    ),
-                    PopupMenuItem(
-                      value: 'dividend',
-                      child: Text('Dividend ex-date XML'),
-                    ),
-                    PopupMenuItem(
-                      value: 'protobuf',
-                      child: Text('Protobuf dividend'),
-                    ),
-                    PopupMenuItem(value: 'csv', child: Text('Broker CSV')),
-                  ],
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Text('Samples'),
+                    style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
                 PopupMenuButton<String>(
                   tooltip: 'More',
                   onSelected: onAction,
                   itemBuilder: (context) => const [
+                    PopupMenuItem(value: 'open', child: Text('Open')),
+                    PopupMenuItem(value: 'samples', child: Text('Samples')),
                     PopupMenuItem(value: 'csv', child: Text('Import CSV')),
                     PopupMenuItem(
                       value: 'statement',
@@ -810,16 +852,7 @@ class _TopBar extends StatelessWidget {
                     ),
                     PopupMenuItem(value: 'theme', child: Text('Appearance')),
                   ],
-                  icon: const Icon(Icons.more_vert),
-                ),
-                TextButton(
-                  onPressed: busy ? null : onOpen,
-                  child: const Text('Open'),
-                ),
-                const SizedBox(width: 8),
-                FilledButton(
-                  onPressed: busy ? null : onRecord,
-                  child: const Text('Record'),
+                  icon: const Icon(Icons.more_horiz),
                 ),
               ],
             ),
@@ -847,13 +880,13 @@ class _Mark extends StatelessWidget {
         gradient: const LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          colors: [folioViolet, folioCyan],
+          colors: [folioApricot, folioGold],
         ),
       ),
       child: const Text(
         'F',
         style: TextStyle(
-          fontFamily: 'SpaceGrotesk',
+          fontFamily: 'Syne',
           fontWeight: FontWeight.w700,
           fontSize: 18,
           color: Colors.white,
@@ -865,10 +898,15 @@ class _Mark extends StatelessWidget {
 }
 
 class _SideNav extends StatelessWidget {
-  const _SideNav({required this.section, required this.onSelect});
+  const _SideNav({
+    required this.section,
+    required this.onSelect,
+    required this.onRecord,
+  });
 
   final String section;
   final void Function(String section) onSelect;
+  final VoidCallback? onRecord;
 
   @override
   Widget build(BuildContext context) {
@@ -894,6 +932,14 @@ class _SideNav extends StatelessWidget {
                 onTap: () => onSelect(item.$1),
               ),
             const Spacer(),
+            Tooltip(
+              message: 'Record',
+              child: FilledButton.icon(
+                onPressed: onRecord,
+                icon: const Icon(Icons.add, size: 18),
+                label: const Text('Record'),
+              ),
+            ),
           ],
         ),
       ),
@@ -928,6 +974,7 @@ class _BottomNav extends StatelessWidget {
                     onTap: () => onSelect(item.$1),
                   ),
                 ),
+              const SizedBox(width: 64),
             ],
           ),
         ),
@@ -960,8 +1007,8 @@ class _NavButton extends StatelessWidget {
         onPressed: onTap,
         style: TextButton.styleFrom(
           alignment: compact ? Alignment.center : Alignment.centerLeft,
-          foregroundColor: selected ? Colors.white : color,
-          backgroundColor: selected ? folioViolet : Colors.transparent,
+          backgroundColor: selected ? folioApricot : Colors.transparent,
+          foregroundColor: selected ? folioInk : color,
           padding: EdgeInsets.symmetric(
             horizontal: compact ? 4 : 12,
             vertical: compact ? 10 : 12,

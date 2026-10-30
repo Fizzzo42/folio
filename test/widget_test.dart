@@ -19,6 +19,14 @@ void main() {
       () => Future<void>.delayed(const Duration(seconds: 8)),
     );
     await tester.pumpAndSettle();
+    if (find.text('Continue').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Continue'));
+      await tester.pumpAndSettle();
+    }
+    if (find.text('Try the demo').evaluate().isNotEmpty) {
+      await tester.tap(find.text('Try the demo'));
+      await tester.pumpAndSettle();
+    }
   }
 
   Future<void> open(WidgetTester tester, String label) async {
@@ -94,7 +102,7 @@ void main() {
   testWidgets('a recorded deposit increases the cash balance', (tester) async {
     await launch(tester, const Size(1280, 900));
 
-    await tester.tap(find.text('Record'));
+    await tester.tap(find.byTooltip('Record'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).first, '100');
     await tester.tap(find.text('Save'));
@@ -106,6 +114,8 @@ void main() {
   testWidgets('protobuf sample shows the booked dividend', (tester) async {
     await launch(tester, const Size(1280, 900));
 
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Samples'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Protobuf dividend'));
@@ -122,6 +132,8 @@ void main() {
   testWidgets('narrow layout opens classifications', (tester) async {
     await launch(tester, const Size(420, 900));
 
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Samples'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Taxonomy cases'));
@@ -155,6 +167,8 @@ void main() {
   ) async {
     await launch(tester, const Size(1280, 900));
 
+    await tester.tap(find.byTooltip('More'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Samples'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Broker CSV'));

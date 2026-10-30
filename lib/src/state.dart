@@ -232,6 +232,28 @@ class SessionController extends AsyncNotifier<Session> {
     }
   }
 
+  Future<void> startFresh() async {
+    final account = Account(uuid: newId(), name: 'Cash', currency: 'EUR');
+    final client = Client(
+      baseCurrency: 'EUR',
+      accounts: [account],
+      portfolios: [
+        Portfolio(
+          uuid: newId(),
+          name: 'Portfolio',
+          referenceAccountId: account.uuid,
+        ),
+      ],
+    );
+    final session = Session(
+      client: client,
+      label: 'My portfolio',
+      rates: _rates,
+    );
+    state = AsyncData(session);
+    await _persist(session);
+  }
+
   Future<void> _persist(Session session) async {
     try {
       await _store.save(
