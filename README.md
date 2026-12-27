@@ -1,10 +1,33 @@
 # Folio
 
+A personal investment ledger: a modern rewrite of Portfolio Performance. Open a Portfolio Performance file and see what you hold.
+
+**Live:** https://folio.coolsolutions.ch · Part of the AI projects on [CoolSolutions.ch](https://coolsolutions.ch) · This repository is the source of truth.
+
+## Setup & Secrets
+
+No secrets, environment variables or databases are needed. The only Worker binding is `ASSETS` (Static Assets). Deploying needs a Cloudflare account (`npx wrangler login`).
+
+Optional quote-provider API keys (Twelve Data, EOD Historical Data, Finnhub, Alpha Vantage, Quandl, Leeway) are typed into the app under **More → Quote source keys** and stay on the device. None belong in this repository.
+
+## Build & deploy
+
+Flutter 3.35 or newer (developed with 3.35.7).
+
+```bash
+flutter pub get
+flutter test
+flutter build web
+npx wrangler deploy
+```
+
+## Project notes
+
 Folio is a personal investment ledger. It opens Portfolio Performance files (XStream XML and the protobuf binary, including ZIP containers), shows accounts, securities, holdings, and transactions, and computes a true time-weighted rate of return and an internal rate of return in the base currency using European Central Bank reference rates. One Flutter codebase targets Linux, Windows, macOS, web, Android, and iOS.
 
 Folio is not Portfolio Performance and is not affiliated with it. The calculations follow the published definitions (half-open time-weighted linking, Newton IRR, moving-average cost). See `NOTICE` for the license of the bundled sample files.
 
-## Run
+### Run
 
 Flutter 3.35 or newer is required. This checkout was developed with Flutter 3.35.7.
 
@@ -32,7 +55,7 @@ Home shows the portfolio value, the chart, and holdings. Activity is the second 
 
 CSV columns are `Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note`. German headers (`Datum`, `Typ`, `Stück`, `Betrag`, `Währung`, `Gebühren`, `Steuern`) work too. Amounts are the cash that moved. Fees and taxes are stored on the transaction and are not added on top.
 
-## Layout
+### Layout
 
 - `packages/folio_core` is pure Dart: the domain model, file importer, ledger edits, and performance math. It does not depend on Flutter.
 - `lib/` is the Flutter interface: Riverpod for session state, `shared_preferences` for the last opened ledger.
@@ -40,7 +63,7 @@ CSV columns are `Date,Type,Ticker,ISIN,Shares,Amount,Currency,Fees,Taxes,Note`. 
 - `assets/ecb/eurofxref.csv` is the ECB euro foreign-exchange history used for combined totals.
 - `docs/ROADMAP.md` is the parity plan.
 
-## What the numbers mean
+### What the numbers mean
 
 Cash follows Portfolio Performance’s sign convention. Deposits, dividends, interest, sales, and refunds increase the balance. Purchases, fees, taxes, and withdrawals decrease it. Folio includes every transaction dated on or before the reporting day.
 
