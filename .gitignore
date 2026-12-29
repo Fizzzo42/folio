@@ -62,3 +62,4 @@ addons/gdai-mcp-plugin*
 *.pem
 .wrangler/
 __pycache__/
+node_modules/

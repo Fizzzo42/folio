@@ -1,0 +1,17 @@
+{
+  "name": "folio-web-tests",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "check": "node --check cloudflare/index.js && node --check web-test/e2e.mjs",
+    "build": "flutter build web --release --no-web-resources-cdn",
+    "test:unit": "node --test web-test/worker.test.mjs",
+    "test:flutter": "flutter test",
+    "test:e2e": "node web-test/e2e.mjs",
+    "test": "npm run check && npm run test:unit && npm run test:flutter && npm run build && npm run test:e2e"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.1"
+  }
+}

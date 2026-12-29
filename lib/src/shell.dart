@@ -462,8 +462,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     final password = TextEditingController();
     final again = TextEditingController();
     var mismatch = false;
-    return showDialog<String>(
-      context: context,
+    return _showDialogThenDispose<String>(
+      controllers: [password, again],
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setLocal) {
@@ -544,10 +544,27 @@ class _FolioShellState extends ConsumerState<FolioShell> {
           },
         );
       },
-    ).whenComplete(() {
-      password.dispose();
-      again.dispose();
+    );
+  }
+
+  /// Disposes [controllers] only after the dialog's exit transition, while
+  /// its text fields may still rebuild.
+  Future<T?> _showDialogThenDispose<T>({
+    required List<TextEditingController> controllers,
+    required WidgetBuilder builder,
+  }) {
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<T>(
+      context: context,
+      builder: builder,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
+    );
+    route.completed.whenComplete(() {
+      for (final controller in controllers) {
+        controller.dispose();
+      }
     });
+    return navigator.push(route);
   }
 
   void _submitPassword(
@@ -595,8 +612,8 @@ class _FolioShellState extends ConsumerState<FolioShell> {
     final eod = TextEditingController(text: current.eod);
     final quandl = TextEditingController(text: current.quandl);
     final leeway = TextEditingController(text: current.leeway);
-    final saved = await showDialog<bool>(
-      context: context,
+    final saved = await _showDialogThenDispose<bool>(
+      controllers: [finnhub, alpha, twelve, eod, quandl, leeway],
       builder: (context) => AlertDialog(
         title: const Text('Quote source keys'),
         content: SizedBox(
@@ -676,12 +693,6 @@ class _FolioShellState extends ConsumerState<FolioShell> {
       );
       _toast('Saved the quote source keys on this device.');
     }
-    finnhub.dispose();
-    twelve.dispose();
-    eod.dispose();
-    alpha.dispose();
-    quandl.dispose();
-    leeway.dispose();
   }
 
   Future<void> _refreshQuotes() async {

@@ -74,3 +74,14 @@ Time-weighted return treats deposits, withdrawals, and deliveries of shares as e
 Volatility is the standard deviation of log daily returns, on days the default exchange calendar is open. The sample factor is count / (count − 1), and the figure is not annualized. Semi-volatility uses that same mean and only the days below it. Maximum drawdown starts on the first day with a non-zero valuation. Its duration is the longest calendar stretch since a previous peak. A date before a security’s first historic quote uses that quote.
 
 Opening a password-protected file asks for the password and does not store it. **More → Export encrypted** writes AES-256 in Portfolio Performance’s format. **Export XML** and **Export protobuf** stay unencrypted. The protobuf export is a ZIP containing `data.portfolio`. The XML is a semantic round trip, not a byte-identical copy of the original XStream document.
+
+## Testing & CI
+
+```bash
+flutter analyze --no-fatal-infos
+flutter test
+npm ci && npx playwright install chromium
+npm test   # everything, including the web build and browser smoke test
+```
+
+GitHub Actions (`.github/workflows/ci.yml`) runs these checks on every push to `main` and every pull request. No secrets are needed. Dependabot (`.github/dependabot.yml`) checks for updates monthly, groups minor and patch updates into one PR and keeps major updates separate.
