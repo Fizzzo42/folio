@@ -9,6 +9,17 @@ updates:
       time: "06:00"
       timezone: "Europe/Zurich"
     open-pull-requests-limit: 5
+    # These versions need a newer Dart SDK than the pinned Flutter 3.35.7 (Dart 3.9).
+    # Remove the ignores when the Flutter SDK pin is raised.
+    ignore:
+      - dependency-name: "shared_preferences"
+        versions: [">=2.5.6"]
+      - dependency-name: "cupertino_icons"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "file_picker"
+        update-types: ["version-update:semver-major"]
+      - dependency-name: "flutter_riverpod"
+        update-types: ["version-update:semver-major"]
     groups:
       minor-and-patch:
         applies-to: version-updates
